@@ -1,0 +1,7 @@
+calico_version: v3.33.1
+calico_manifest_base: "https://raw.githubusercontent.com/projectcalico/calico/{{ calico_version }}/manifests"
+pod_cidr: 10.244.0.0/16
+# VXLAN seulement entre sous-réseaux différents : ici, routage direct (plus rapide).
+calico_encapsulation: VXLANCrossSubnet
+# Whisker : interface web qui montre les flux réseau autorisés/bloqués (démo NetworkPolicy).
+calico_whisker_enabled: true

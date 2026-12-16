@@ -1,0 +1,145 @@
+---
+# Plateforme commune installée sur le cluster, avant l'application.
+- name: Installer Helm {{ helm_version }}
+  ansible.builtin.unarchive:
+    src: "https://get.helm.sh/helm-{{ helm_version }}-linux-{{ helm_arch }}.tar.gz"
+    dest: /usr/local/bin
+    remote_src: true
+    extra_opts: [--strip-components=1, "linux-{{ helm_arch }}/helm"]
+    creates: /usr/local/bin/helm
+  vars:
+    helm_arch: "{{ 'arm64' if ansible_architecture == 'aarch64' else 'amd64' }}"
+
+- name: Créer le dossier des manifestes de la plateforme
+  ansible.builtin.file:
+    path: /etc/kubernetes/platform
+    state: directory
+    mode: "0700"
+
+# --- Certificats serveur des kubelets (serverTLSBootstrap) --------------------
+- name: Approuver les certificats serveur des kubelets
+  ansible.builtin.include_tasks: approve-kubelet-csr.yml
+
+# --- metrics-server : CPU/RAM des pods (kubectl top, autoscaling HPA) ---------
+- name: Installer metrics-server {{ metrics_server_version }}
+  ansible.builtin.command: >-
+    kubectl apply -f
+    https://github.com/kubernetes-sigs/metrics-server/releases/download/{{ metrics_server_version }}/components.yaml
+  register: platform_metrics
+  changed_when: "'created' in platform_metrics.stdout or 'configured' in platform_metrics.stdout"
+  environment: "{{ kubectl_env }}"
+
+# --- MetalLB (lab seulement) ---------------------------------------------------
+- name: MetalLB
+  when: metallb_enabled
+  block:
+    - name: Installer MetalLB {{ metallb_version }}
+      ansible.builtin.command: >-
+        kubectl apply -f
+        https://raw.githubusercontent.com/metallb/metallb/{{ metallb_version }}/config/manifests/metallb-native.yaml
+      register: platform_metallb
+      changed_when: "'created' in platform_metallb.stdout or 'configured' in platform_metallb.stdout"
+      environment: "{{ kubectl_env }}"
+
+    - name: Attendre le webhook de MetalLB
+      ansible.builtin.command: >-
+        kubectl -n metallb-system rollout status deploy/controller --timeout=300s
+      changed_when: false
+      environment: "{{ kubectl_env }}"
+
+    - name: Écrire la plage d'adresses MetalLB
+      ansible.builtin.template:
+        src: metallb-pool.yaml.j2
+        dest: /etc/kubernetes/platform/metallb-pool.yaml
+        mode: "0600"
+
+    - name: Appliquer la plage d'adresses MetalLB
+      ansible.builtin.command: kubectl apply -f /etc/kubernetes/platform/metallb-pool.yaml
+      register: platform_pool
+      until: platform_pool.rc == 0
+      retries: 10
+      delay: 6
+      changed_when: "'created' in platform_pool.stdout or 'configured' in platform_pool.stdout"
+      environment: "{{ kubectl_env }}"
+
+# --- Gateway API (standard) -------------------------------------------------
+- name: Installer les CRDs Gateway API {{ gateway_api_version }}
+  ansible.builtin.command: >-
+    kubectl apply --server-side --force-conflicts -f
+    https://github.com/kubernetes-sigs/gateway-api/releases/download/{{ gateway_api_version }}/standard-install.yaml
+  register: platform_gwapi
+  changed_when: "'serverside-applied' in platform_gwapi.stdout"
+  environment: "{{ kubectl_env }}"
+
+# --- Traefik (contrôleur Gateway API) --------------------------------------------
+- name: Écrire les valeurs Helm de Traefik
+  ansible.builtin.template:
+    src: traefik-values.yaml.j2
+    dest: /etc/kubernetes/platform/traefik-values.yaml
+    mode: "0600"
+
+- name: Installer Traefik {{ traefik_chart_version }}
+  kubernetes.core.helm:
+    name: traefik
+    chart_ref: traefik
+    chart_repo_url: https://traefik.github.io/charts
+    chart_version: "{{ traefik_chart_version }}"
+    release_namespace: traefik
+    create_namespace: true
+    values_files: [/etc/kubernetes/platform/traefik-values.yaml]
+    wait: true
+    wait_timeout: 10m
+    kubeconfig: /etc/kubernetes/admin.conf
+
+# --- cert-manager (certificats HTTPS automatiques) -------------------------------
+- name: Écrire les valeurs Helm de cert-manager
+  ansible.builtin.template:
+    src: cert-manager-values.yaml.j2
+    dest: /etc/kubernetes/platform/cert-manager-values.yaml
+    mode: "0600"
+
+- name: Installer cert-manager {{ cert_manager_version }}
+  kubernetes.core.helm:
+    name: cert-manager
+    chart_ref: cert-manager
+    chart_repo_url: https://charts.jetstack.io
+    chart_version: "{{ cert_manager_version }}"
+    release_namespace: cert-manager
+    create_namespace: true
+    values_files: [/etc/kubernetes/platform/cert-manager-values.yaml]
+    wait: true
+    wait_timeout: 10m
+    kubeconfig: /etc/kubernetes/admin.conf
+
+- name: Autorité de certification interne (lab)
+  when: internal_ca_enabled | bool
+  block:
+    - name: Écrire la CA interne
+      ansible.builtin.template:
+        src: internal-ca.yaml.j2
+        dest: /etc/kubernetes/platform/internal-ca.yaml
+        mode: "0600"
+
+    - name: Créer la CA interne et le ClusterIssuer "collector-ca"
+      ansible.builtin.command: kubectl apply -f /etc/kubernetes/platform/internal-ca.yaml
+      register: platform_ca
+      until: platform_ca.rc == 0
+      retries: 10
+      delay: 6
+      changed_when: "'created' in platform_ca.stdout or 'configured' in platform_ca.stdout"
+      environment: "{{ kubectl_env }}"
+
+- name: Lire l'adresse d'entrée du cluster
+  ansible.builtin.command: >-
+    kubectl -n traefik get svc traefik
+    -o jsonpath='{.status.loadBalancer.ingress[0].ip}'
+  register: platform_ingress_ip
+  changed_when: false
+  failed_when: false
+  environment: "{{ kubectl_env }}"
+
+- name: Résumé
+  ansible.builtin.debug:
+    msg:
+      - "Cluster prêt. Entrée HTTP(S) : {{ platform_ingress_ip.stdout | default('', true) or ansible_host }}"
+      - "Étape suivante : make deploy ENV={{ env_name }}"

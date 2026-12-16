@@ -1,0 +1,35 @@
+# Configuration de Calico, lue par l'opérateur Tigera (générée par Ansible).
+apiVersion: operator.tigera.io/v1
+kind: Installation
+metadata:
+  name: default
+spec:
+  calicoNetwork:
+    ipPools:
+      - name: default-ipv4-ippool
+        blockSize: 26
+        cidr: {{ pod_cidr }}
+        encapsulation: {{ calico_encapsulation }}
+        natOutgoing: Enabled
+        nodeSelector: all()
+    # Calico prend l'IP que le kubelet annonce (l'IP privée du lab).
+    nodeAddressAutodetectionV4:
+      kubernetes: NodeInternalIP
+---
+apiVersion: operator.tigera.io/v1
+kind: APIServer
+metadata:
+  name: default
+spec: {}
+{% if calico_whisker_enabled %}
+---
+apiVersion: operator.tigera.io/v1
+kind: Goldmane
+metadata:
+  name: default
+---
+apiVersion: operator.tigera.io/v1
+kind: Whisker
+metadata:
+  name: default
+{% endif %}

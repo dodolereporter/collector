@@ -1,0 +1,22 @@
+# Environnement "vps" : un seul nœud (control plane + charge applicative).
+env_name: vps
+node_ip: "{{ ansible_default_ipv4.address }}"
+control_plane_endpoint: "{{ ansible_host }}"
+# Ajoutez ici un nom DNS si vous voulez joindre l'API avec (ex. k8s.mon-domaine.fr).
+apiserver_cert_extra_sans: []
+
+# Nœud unique : on enlève la "taint" du control plane pour y lancer les pods.
+single_node: true
+
+# Pas de MetalLB : Traefik écoute directement sur les ports 80/443 du VPS.
+metallb_enabled: false
+ingress_mode: hostport
+
+# Vrais certificats publics (HTTP-01 via la Gateway Traefik).
+letsencrypt_enabled: true
+letsencrypt_email: CHANGEZ-MOI@example.org
+
+# Pare-feu UFW : seuls SSH, HTTP et HTTPS sont ouverts à tous.
+firewall_enabled: true
+# Réseaux autorisés à joindre l'API Kubernetes (6443). Mettez votre IP en /32.
+firewall_api_allowed_cidrs: [0.0.0.0/0]

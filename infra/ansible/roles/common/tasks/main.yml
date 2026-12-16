@@ -1,0 +1,62 @@
+---
+# Prépare l'OS de chaque nœud pour Kubernetes.
+- name: Installer les paquets de base
+  ansible.builtin.apt:
+    name: "{{ common_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Créer le dossier des clés APT
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    mode: "0755"
+
+- name: Régler le fuseau horaire
+  community.general.timezone:
+    name: "{{ timezone }}"
+
+- name: Activer chrony (synchronisation de l'heure)
+  ansible.builtin.service:
+    name: chrony
+    state: started
+    enabled: true
+
+# Le kubelet refuse de démarrer si le swap est actif.
+- name: Désactiver le swap tout de suite
+  ansible.builtin.command: swapoff -a
+  when: ansible_swaptotal_mb | int > 0
+  changed_when: true
+
+- name: Désactiver le swap au démarrage
+  ansible.builtin.replace:
+    path: /etc/fstab
+    regexp: '^([^#].*\sswap\s.*)$'
+    replace: '# \1'
+
+- name: Charger les modules noyau utiles au réseau des conteneurs
+  community.general.modprobe:
+    name: "{{ item }}"
+    state: present
+    persistent: present
+  loop: [overlay, br_netfilter]
+
+- name: Régler le noyau pour Kubernetes (routage et pont réseau)
+  ansible.posix.sysctl:
+    name: "{{ item.key }}"
+    value: "{{ item.value }}"
+    sysctl_file: /etc/sysctl.d/90-kubernetes.conf
+    reload: true
+  loop: "{{ sysctl_settings | dict2items }}"
+  vars:
+    sysctl_settings:
+      net.bridge.bridge-nf-call-iptables: 1
+      net.bridge.bridge-nf-call-ip6tables: 1
+      net.ipv4.ip_forward: 1
+      # Durcissement réseau de base
+      net.ipv4.conf.all.accept_redirects: 0
+      net.ipv4.conf.all.send_redirects: 0
+      net.ipv4.conf.all.accept_source_route: 0
+      net.ipv4.conf.all.log_martians: 1
+      fs.inotify.max_user_instances: 512

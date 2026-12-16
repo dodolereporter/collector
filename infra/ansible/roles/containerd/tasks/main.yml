@@ -1,0 +1,62 @@
+---
+- name: Ajouter la clé du dépôt Docker (pour containerd)
+  ansible.builtin.get_url:
+    url: https://download.docker.com/linux/ubuntu/gpg
+    dest: /etc/apt/keyrings/docker.asc
+    mode: "0644"
+
+- name: Ajouter le dépôt Docker
+  ansible.builtin.apt_repository:
+    repo: >-
+      deb [arch={{ 'arm64' if ansible_architecture == 'aarch64' else 'amd64' }}
+      signed-by=/etc/apt/keyrings/docker.asc]
+      https://download.docker.com/linux/ubuntu {{ ansible_distribution_release }} stable
+    filename: docker
+    state: present
+
+- name: Installer containerd
+  ansible.builtin.apt:
+    name: "{{ containerd_package }}"
+    state: present
+    update_cache: true
+
+- name: Lire la configuration actuelle de containerd
+  ansible.builtin.slurp:
+    src: /etc/containerd/config.toml
+  register: containerd_current_config
+  failed_when: false
+
+# Le paquet containerd.io désactive le plugin CRI : on régénère une config complète.
+- name: Générer la configuration par défaut de containerd
+  ansible.builtin.shell: containerd config default > /etc/containerd/config.toml
+  when: >-
+    containerd_current_config.content is not defined
+    or 'SystemdCgroup' not in (containerd_current_config.content | b64decode)
+  changed_when: true
+  notify: Redémarrer containerd
+
+# kubelet et containerd doivent utiliser le même gestionnaire de cgroups (systemd).
+- name: Utiliser le pilote cgroup systemd
+  ansible.builtin.replace:
+    path: /etc/containerd/config.toml
+    regexp: 'SystemdCgroup = false'
+    replace: 'SystemdCgroup = true'
+  notify: Redémarrer containerd
+
+- name: Démarrer containerd
+  ansible.builtin.service:
+    name: containerd
+    state: started
+    enabled: true
+
+- name: Appliquer la nouvelle configuration avant la suite
+  ansible.builtin.meta: flush_handlers
+
+- name: Configurer crictl (outil de debug des conteneurs)
+  ansible.builtin.copy:
+    dest: /etc/crictl.yaml
+    mode: "0644"
+    content: |
+      runtime-endpoint: unix:///run/containerd/containerd.sock
+      image-endpoint: unix:///run/containerd/containerd.sock
+      timeout: 10

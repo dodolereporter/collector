@@ -1,0 +1,43 @@
+---
+# Réseau des pods (CNI) : Calico, installé par son opérateur.
+- name: Installer les CRDs Calico {{ calico_version }}
+  ansible.builtin.command: >-
+    kubectl apply --server-side --force-conflicts
+    -f {{ calico_manifest_base }}/operator-crds.yaml
+  register: calico_crds
+  changed_when: "'serverside-applied' in calico_crds.stdout and 'unchanged' not in calico_crds.stdout"
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+
+- name: Installer l'opérateur Tigera
+  ansible.builtin.command: >-
+    kubectl apply --server-side --force-conflicts
+    -f {{ calico_manifest_base }}/tigera-operator.yaml
+  register: calico_operator
+  changed_when: "'serverside-applied' in calico_operator.stdout"
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+
+- name: Écrire la configuration Calico
+  ansible.builtin.template:
+    src: calico-installation.yaml.j2
+    dest: /etc/kubernetes/calico-installation.yaml
+    mode: "0600"
+
+- name: Appliquer la configuration Calico
+  ansible.builtin.command: kubectl apply -f /etc/kubernetes/calico-installation.yaml
+  register: calico_install
+  changed_when: "'created' in calico_install.stdout or 'configured' in calico_install.stdout"
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+
+- name: Attendre que le nœud control plane soit prêt (réseau actif)
+  ansible.builtin.command: >-
+    kubectl wait --for=condition=Ready node/{{ inventory_hostname }} --timeout=10s
+  register: calico_node_ready
+  until: calico_node_ready.rc == 0
+  retries: 40
+  delay: 10
+  changed_when: false
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf

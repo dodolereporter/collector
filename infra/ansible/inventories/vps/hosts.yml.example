@@ -1,0 +1,16 @@
+# Copier en hosts.yml et remplacer les valeurs (hosts.yml est ignoré par git).
+all:
+  vars:
+    ansible_user: deploy                     # utilisateur sudo avec clé SSH
+    ansible_ssh_private_key_file: ~/.ssh/id_ed25519
+  children:
+    control_plane:
+      hosts:
+        vps1:
+          ansible_host: 203.0.113.10         # IP publique du VPS
+    workers:
+      hosts: {}
+    k8s_cluster:
+      children:
+        control_plane:
+        workers:

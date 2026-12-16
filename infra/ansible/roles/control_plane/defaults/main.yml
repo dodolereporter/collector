@@ -1,0 +1,11 @@
+cluster_name: collector
+pod_cidr: 10.244.0.0/16
+service_cidr: 10.96.0.0/12
+single_node: false
+apiserver_cert_extra_sans: []
+# Où Ansible copie le kubeconfig admin, sur la machine qui lance Ansible.
+kubeconfig_local_path: "{{ playbook_dir }}/../.kube/{{ env_name }}.conf"
+# Journal d'audit de l'API : durée et taille gardées.
+audit_log_maxage_days: 7
+audit_log_maxbackup: 5
+audit_log_maxsize_mb: 50

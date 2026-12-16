@@ -1,0 +1,17 @@
+# Environnement "lab" : 3 VMs sur le réseau privé 192.168.56.0/24.
+env_name: lab
+node_ip: "{{ ansible_host }}"
+control_plane_endpoint: 192.168.56.10
+apiserver_cert_extra_sans: [k8s-cp1]
+
+# Entrée du cluster : MetalLB donne une IP fixe du réseau privé au service Traefik.
+metallb_enabled: true
+metallb_address_pool: 192.168.56.200-192.168.56.220
+ingress_mode: loadbalancer
+ingress_lb_ip: 192.168.56.200
+
+# Certificats : autorité de certification interne (pas d'Internet public sur le lab).
+letsencrypt_enabled: false
+
+# Pas de pare-feu hôte sur le lab (réseau privé), SSH durci quand même.
+firewall_enabled: false

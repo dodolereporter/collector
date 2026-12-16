@@ -1,0 +1,6 @@
+# Copier en terraform.tfvars (ignoré par git).
+image_tag = "latest"
+# Si les images GHCR sont privées :
+# registry_username = "mon-login-github"
+# registry_token    = "ghp_..."   # PAT avec seulement read:packages
+monitoring_enabled = true

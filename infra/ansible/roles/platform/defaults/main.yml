@@ -1,0 +1,17 @@
+# Versions fixées de la "plateforme" installée sur le cluster.
+helm_version: v4.3.3
+metrics_server_version: v0.9.1
+metallb_version: v0.16.2
+gateway_api_version: v1.7.0
+traefik_chart_version: 43.3.0
+cert_manager_version: v1.21.3
+
+metallb_enabled: false
+metallb_address_pool: ""
+# loadbalancer = IP MetalLB (lab) ; hostport = ports 80/443 du nœud (VPS)
+ingress_mode: loadbalancer
+ingress_lb_ip: ""
+# Autorité de certification interne pour le lab (ClusterIssuer "collector-ca").
+internal_ca_enabled: "{{ not (letsencrypt_enabled | default(false)) }}"
+kubectl_env:
+  KUBECONFIG: /etc/kubernetes/admin.conf

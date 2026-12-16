@@ -1,0 +1,9 @@
+# Copier en terraform.tfvars (ignoré par git).
+domain            = "mon-domaine.fr"
+letsencrypt_email = "moi@mon-domaine.fr"
+# Commencez avec true (serveur de test), puis passez à false quand tout marche.
+letsencrypt_staging = true
+image_tag           = "latest"
+# registry_username = "mon-login-github"
+# registry_token    = "ghp_..."
+monitoring_enabled = false

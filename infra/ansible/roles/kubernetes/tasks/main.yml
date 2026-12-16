@@ -1,0 +1,51 @@
+---
+- name: Ajouter la clé du dépôt Kubernetes (pkgs.k8s.io)
+  ansible.builtin.get_url:
+    url: "https://pkgs.k8s.io/core:/stable:/{{ kubernetes_minor }}/deb/Release.key"
+    dest: /etc/apt/keyrings/kubernetes.asc
+    mode: "0644"
+
+- name: Ajouter le dépôt Kubernetes {{ kubernetes_minor }}
+  ansible.builtin.apt_repository:
+    repo: "deb [signed-by=/etc/apt/keyrings/kubernetes.asc] https://pkgs.k8s.io/core:/stable:/{{ kubernetes_minor }}/deb/ /"
+    filename: kubernetes
+    state: present
+
+- name: Débloquer les paquets Kubernetes (pour une mise à jour voulue)
+  ansible.builtin.dpkg_selections:
+    name: "{{ item }}"
+    selection: install
+  loop: [kubelet, kubeadm, kubectl]
+  changed_when: false
+  failed_when: false
+
+- name: Installer kubelet, kubeadm et kubectl {{ kubernetes_version }}
+  ansible.builtin.apt:
+    name:
+      - "kubelet={{ kubernetes_version }}-*"
+      - "kubeadm={{ kubernetes_version }}-*"
+      - "kubectl={{ kubernetes_version }}-*"
+    state: present
+    update_cache: true
+    allow_downgrade: false
+
+# Bloque la version : un "apt upgrade" ne doit pas casser le cluster.
+- name: Bloquer la version des paquets Kubernetes
+  ansible.builtin.dpkg_selections:
+    name: "{{ item }}"
+    selection: hold
+  loop: [kubelet, kubeadm, kubectl]
+
+# Avec plusieurs cartes réseau (NAT + privé), le kubelet doit annoncer l'IP privée.
+- name: Donner au kubelet l'IP du nœud
+  ansible.builtin.copy:
+    dest: /etc/default/kubelet
+    mode: "0644"
+    content: |
+      KUBELET_EXTRA_ARGS=--node-ip={{ node_ip }}
+  notify: Redémarrer kubelet
+
+- name: Activer kubelet
+  ansible.builtin.service:
+    name: kubelet
+    enabled: true

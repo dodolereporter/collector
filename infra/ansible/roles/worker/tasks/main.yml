@@ -1,0 +1,46 @@
+---
+- name: Vérifier si le nœud a déjà rejoint le cluster
+  ansible.builtin.stat:
+    path: /etc/kubernetes/kubelet.conf
+  register: worker_kubelet_conf
+
+- name: Rejoindre le cluster
+  when: not worker_kubelet_conf.stat.exists
+  block:
+    - name: Écrire la configuration de jonction
+      ansible.builtin.template:
+        src: kubeadm-join.yaml.j2
+        dest: /etc/kubernetes/kubeadm-join.yaml
+        mode: "0600"
+      no_log: true
+
+    - name: Rejoindre le cluster (kubeadm join)
+      ansible.builtin.command: kubeadm join --config /etc/kubernetes/kubeadm-join.yaml
+      changed_when: true
+
+  always:
+    # Le jeton ne doit pas rester sur le disque.
+    - name: Supprimer la configuration de jonction
+      ansible.builtin.file:
+        path: /etc/kubernetes/kubeadm-join.yaml
+        state: absent
+
+- name: Mettre le label "worker" sur le nœud
+  ansible.builtin.command: >-
+    kubectl label node {{ inventory_hostname }} node-role.kubernetes.io/worker= --overwrite
+  delegate_to: "{{ groups['control_plane'][0] }}"
+  register: worker_label
+  changed_when: "'labeled' in worker_label.stdout"
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+
+- name: Attendre que le nœud soit prêt
+  ansible.builtin.command: kubectl wait --for=condition=Ready node/{{ inventory_hostname }} --timeout=10s
+  delegate_to: "{{ groups['control_plane'][0] }}"
+  register: worker_ready
+  until: worker_ready.rc == 0
+  retries: 30
+  delay: 10
+  changed_when: false
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf

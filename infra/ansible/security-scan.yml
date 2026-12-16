@@ -1,0 +1,51 @@
+---
+# Contrôle de conformité CIS Kubernetes avec kube-bench (Aqua Security).
+# Le rapport est copié dans infra/reports/ (pour la soutenance).
+#   ansible-playbook -i inventories/lab/hosts.yml security-scan.yml
+- name: Préparer le dossier des rapports
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Créer le dossier des rapports
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/../reports"
+        state: directory
+        mode: "0755"
+
+- name: Scan CIS de chaque nœud avec kube-bench
+  hosts: k8s_cluster
+  become: true
+  vars:
+    kube_bench_version: "0.17.0"
+    kube_bench_arch: "{{ 'arm64' if ansible_architecture == 'aarch64' else 'amd64' }}"
+    reports_dir: "{{ playbook_dir }}/../reports"
+    kube_bench_base: https://github.com/aquasecurity/kube-bench/releases/download
+    kube_bench_url: >-
+      {{ kube_bench_base }}/v{{ kube_bench_version }}/kube-bench_{{ kube_bench_version }}_linux_{{ kube_bench_arch }}.tar.gz
+  tasks:
+    - name: Télécharger kube-bench {{ kube_bench_version }}
+      ansible.builtin.unarchive:
+        src: "{{ kube_bench_url }}"
+        dest: /opt
+        remote_src: true
+        creates: /opt/kube-bench
+
+    - name: Lancer kube-bench
+      ansible.builtin.command:
+        cmd: /opt/kube-bench run --config-dir /opt/cfg --config /opt/cfg/config.yaml
+          --targets {{ 'master,etcd,controlplane,node,policies' if inventory_hostname in groups['control_plane'] else 'node' }}
+      register: kube_bench
+      changed_when: false
+      failed_when: false
+
+    - name: Enregistrer le rapport
+      ansible.builtin.copy:
+        content: "{{ kube_bench.stdout }}"
+        dest: "{{ reports_dir }}/kube-bench-{{ inventory_hostname }}.txt"
+        mode: "0644"
+      delegate_to: localhost
+      become: false
+
+    - name: Afficher le résumé
+      ansible.builtin.debug:
+        msg: "{{ kube_bench.stdout_lines | select('search', '^== Summary|checks (PASS|FAIL|WARN|INFO)') | list }}"

@@ -1,0 +1,8 @@
+---
+profile: production
+exclude_paths:
+  - collections/
+skip_list:
+  # Les variables du cluster (pod_cidr, node_ip, env_name...) sont partagées
+  # volontairement entre plusieurs rôles et définies dans l'inventaire.
+  - var-naming[no-role-prefix]
