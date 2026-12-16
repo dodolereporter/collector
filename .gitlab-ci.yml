@@ -1,0 +1,146 @@
+# Pipeline CI/CD Collector – version GitLab CI
+# Mêmes étapes que GitHub Actions, pour pouvoir comparer les deux outils.
+
+stages:
+  - quality
+  - test
+  - security
+  - build
+  - publish
+
+variables:
+  NODE_IMAGE: node:22-alpine
+  # Version de Trivy vérifiée saine (voir incident de mars 2026, CVE-2026-33634)
+  TRIVY_IMAGE: aquasec/trivy:0.69.3
+  GITLEAKS_IMAGE: zricethezav/gitleaks:v8.28.0
+  IMAGE_TAG: $CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA
+
+# Lance le pipeline sur les merge requests et sur la branche par défaut
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_PIPELINE_SOURCE == "web"
+
+# Scanners fournis par GitLab (disponibles en offre gratuite)
+include:
+  - template: Jobs/SAST.gitlab-ci.yml
+  - template: Jobs/Secret-Detection.gitlab-ci.yml
+
+# Modèle commun aux jobs Node (cache npm partagé)
+.node:
+  image: $NODE_IMAGE
+  cache:
+    key:
+      files: [package-lock.json]
+    paths: [.npm/]
+  before_script:
+    - npm ci --cache .npm --prefer-offline
+
+# ---------- 1. Qualité du code ----------
+lint:
+  extends: .node
+  stage: quality
+  script:
+    - npm run lint
+
+# ---------- 2. Tests unitaires + intégration ----------
+unit-tests:
+  extends: .node
+  stage: test
+  script:
+    - npm run test:unit
+
+integration-tests:
+  extends: .node
+  stage: test
+  script:
+    - npm run test:integration
+
+test-coverage:
+  extends: .node
+  stage: test
+  script:
+    - npm run test:coverage
+  coverage: '/all files\s*\|\s*([\d.]+)/' # affiche le % dans l'interface GitLab
+
+# ---------- 3. Scans de sécurité ----------
+# Les jobs "semgrep-sast" et "secret_detection" viennent des templates ci-dessus.
+sast:
+  stage: security
+secret_detection:
+  stage: security
+
+gitleaks:
+  stage: security
+  image:
+    name: $GITLEAKS_IMAGE
+    entrypoint: [""]
+  variables:
+    GIT_DEPTH: 0 # tout l'historique
+  script:
+    - gitleaks git . --no-banner --redact -v
+
+dependency-scan:
+  stage: security
+  image: $NODE_IMAGE
+  script:
+    - npm audit --audit-level=high
+
+trivy-fs:
+  stage: security
+  image:
+    name: $TRIVY_IMAGE
+    entrypoint: [""]
+  script:
+    - trivy fs . --scanners vuln,misconfig --severity HIGH,CRITICAL --exit-code 1
+
+# ---------- 4. Build + scan de l'image + smoke test ----------
+build-image:
+  stage: build
+  image: docker:28
+  services:
+    - name: docker:28-dind
+      alias: docker
+  variables:
+    DOCKER_TLS_CERTDIR: "/certs"
+  script:
+    - docker build -t collector-api:$CI_COMMIT_SHORT_SHA .
+    # Smoke test : le conteneur démarre et répond
+    - docker run -d --name smoke -e APP_VERSION=$CI_COMMIT_SHORT_SHA collector-api:$CI_COMMIT_SHORT_SHA
+    - sleep 3
+    - docker exec smoke wget -qO- http://localhost:3000/health
+    - docker save collector-api:$CI_COMMIT_SHORT_SHA -o image.tar
+  artifacts:
+    paths: [image.tar]
+    expire_in: 1 day
+
+trivy-image:
+  stage: build
+  needs: [build-image]
+  image:
+    name: $TRIVY_IMAGE
+    entrypoint: [""]
+  script:
+    - trivy image --input image.tar --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
+
+# ---------- 5. Livraison (seulement sur la branche par défaut) ----------
+publish-image:
+  stage: publish
+  image: docker:28
+  services:
+    - name: docker:28-dind
+      alias: docker
+  variables:
+    DOCKER_TLS_CERTDIR: "/certs"
+  needs: [build-image, trivy-image]
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  environment: production
+  script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login $CI_REGISTRY -u $CI_REGISTRY_USER --password-stdin
+    - docker load -i image.tar
+    - docker tag collector-api:$CI_COMMIT_SHORT_SHA $IMAGE_TAG
+    - docker tag collector-api:$CI_COMMIT_SHORT_SHA $CI_REGISTRY_IMAGE:latest
+    - docker push $IMAGE_TAG
+    - docker push $CI_REGISTRY_IMAGE:latest
