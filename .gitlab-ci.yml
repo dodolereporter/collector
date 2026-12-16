@@ -1,21 +1,22 @@
 # Pipeline CI/CD Collector – version GitLab CI
+# Stack : Spring Boot (backend/) + Next.js (frontend/)
 # Mêmes étapes que GitHub Actions, pour pouvoir comparer les deux outils.
 
 stages:
-  - quality
   - test
   - security
   - build
   - publish
 
 variables:
+  MAVEN_IMAGE: maven:3.9-eclipse-temurin-21
   NODE_IMAGE: node:22-alpine
-  # Version de Trivy vérifiée saine (voir incident de mars 2026, CVE-2026-33634)
+  # Version de Trivy vérifiée saine (incident de mars 2026, CVE-2026-33634)
   TRIVY_IMAGE: aquasec/trivy:0.69.3
   GITLEAKS_IMAGE: zricethezav/gitleaks:v8.28.0
-  IMAGE_TAG: $CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA
+  MAVEN_OPTS: "-Dmaven.repo.local=$CI_PROJECT_DIR/.m2/repository"
 
-# Lance le pipeline sur les merge requests et sur la branche par défaut
+# Lance le pipeline sur les merge requests, la branche par défaut et à la main
 workflow:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
@@ -27,44 +28,44 @@ include:
   - template: Jobs/SAST.gitlab-ci.yml
   - template: Jobs/Secret-Detection.gitlab-ci.yml
 
-# Modèle commun aux jobs Node (cache npm partagé)
-.node:
+# ---------- 1. Tests ----------
+backend-test:
+  stage: test
+  image: $MAVEN_IMAGE
+  cache:
+    key:
+      files: [backend/pom.xml]
+    paths: [.m2/repository]
+  script:
+    - cd backend
+    - mvn -B verify   # tests unitaires + intégration + couverture (seuil 80 %)
+    # Affiche le % de couverture pour l'interface GitLab
+    - |
+      awk -F, 'NR>1{m+=$8;c+=$9} END{printf "Couverture lignes : %.1f%%\n", 100*c/(c+m)}' target/site/jacoco/jacoco.csv
+  coverage: '/Couverture lignes : ([\d.]+)%/'
+  artifacts:
+    when: always
+    reports:
+      junit:
+        - backend/target/surefire-reports/TEST-*.xml
+        - backend/target/failsafe-reports/TEST-*.xml
+    paths: [backend/target/site/jacoco/]
+
+frontend-test:
+  stage: test
   image: $NODE_IMAGE
   cache:
     key:
-      files: [package-lock.json]
-    paths: [.npm/]
-  before_script:
+      files: [frontend/package-lock.json]
+    paths: [frontend/.npm/]
+  script:
+    - cd frontend
     - npm ci --cache .npm --prefer-offline
-
-# ---------- 1. Qualité du code ----------
-lint:
-  extends: .node
-  stage: quality
-  script:
     - npm run lint
+    - npm test
+    - npm run build
 
-# ---------- 2. Tests unitaires + intégration ----------
-unit-tests:
-  extends: .node
-  stage: test
-  script:
-    - npm run test:unit
-
-integration-tests:
-  extends: .node
-  stage: test
-  script:
-    - npm run test:integration
-
-test-coverage:
-  extends: .node
-  stage: test
-  script:
-    - npm run test:coverage
-  coverage: '/all files\s*\|\s*([\d.]+)/' # affiche le % dans l'interface GitLab
-
-# ---------- 3. Scans de sécurité ----------
+# ---------- 2. Scans de sécurité ----------
 # Les jobs "semgrep-sast" et "secret_detection" viennent des templates ci-dessus.
 sast:
   stage: security
@@ -73,6 +74,7 @@ secret_detection:
 
 gitleaks:
   stage: security
+  needs: []
   image:
     name: $GITLEAKS_IMAGE
     entrypoint: [""]
@@ -81,22 +83,24 @@ gitleaks:
   script:
     - gitleaks git . --no-banner --redact -v
 
-dependency-scan:
+npm-audit:
   stage: security
+  needs: []
   image: $NODE_IMAGE
   script:
-    - npm audit --audit-level=high
+    - cd frontend && npm audit --audit-level=high
 
 trivy-fs:
   stage: security
+  needs: []
   image:
     name: $TRIVY_IMAGE
     entrypoint: [""]
   script:
     - trivy fs . --scanners vuln,misconfig --severity HIGH,CRITICAL --exit-code 1
 
-# ---------- 4. Build + scan de l'image + smoke test ----------
-build-image:
+# ---------- 3. Build des images + smoke test ----------
+build-images:
   stage: build
   image: docker:28
   services:
@@ -105,27 +109,35 @@ build-image:
   variables:
     DOCKER_TLS_CERTDIR: "/certs"
   script:
-    - docker build -t collector-api:$CI_COMMIT_SHORT_SHA .
-    # Smoke test : le conteneur démarre et répond
-    - docker run -d --name smoke -e APP_VERSION=$CI_COMMIT_SHORT_SHA collector-api:$CI_COMMIT_SHORT_SHA
-    - sleep 3
-    - docker exec smoke wget -qO- http://localhost:3000/health
-    - docker save collector-api:$CI_COMMIT_SHORT_SHA -o image.tar
+    - docker build -t collector-api:$CI_COMMIT_SHORT_SHA backend
+    - docker build -t collector-web:$CI_COMMIT_SHORT_SHA frontend
+    # Smoke test : l'API et le front démarrent et se parlent
+    - docker network create collector
+    - docker run -d --name api --network collector collector-api:$CI_COMMIT_SHORT_SHA
+    - docker run -d --name web --network collector -e API_URL=http://api:8080 collector-web:$CI_COMMIT_SHORT_SHA
+    - >
+      for i in $(seq 1 30); do
+      docker exec web wget -qO- http://localhost:3000/ | grep -q "Abbey Road" && echo OK && break;
+      [ $i -eq 30 ] && docker logs api && docker logs web && exit 1;
+      sleep 2; done
+    - docker save collector-api:$CI_COMMIT_SHORT_SHA -o api.tar
+    - docker save collector-web:$CI_COMMIT_SHORT_SHA -o web.tar
   artifacts:
-    paths: [image.tar]
+    paths: ["*.tar"]
     expire_in: 1 day
 
-trivy-image:
+trivy-images:
   stage: build
-  needs: [build-image]
+  needs: [build-images]
   image:
     name: $TRIVY_IMAGE
     entrypoint: [""]
   script:
-    - trivy image --input image.tar --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
+    - trivy image --input api.tar --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
+    - trivy image --input web.tar --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
 
-# ---------- 5. Livraison (seulement sur la branche par défaut) ----------
-publish-image:
+# ---------- 4. Livraison (seulement sur la branche par défaut) ----------
+publish-images:
   stage: publish
   image: docker:28
   services:
@@ -133,14 +145,17 @@ publish-image:
       alias: docker
   variables:
     DOCKER_TLS_CERTDIR: "/certs"
-  needs: [build-image, trivy-image]
+  needs: [build-images, trivy-images]
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   environment: production
   script:
     - echo "$CI_REGISTRY_PASSWORD" | docker login $CI_REGISTRY -u $CI_REGISTRY_USER --password-stdin
-    - docker load -i image.tar
-    - docker tag collector-api:$CI_COMMIT_SHORT_SHA $IMAGE_TAG
-    - docker tag collector-api:$CI_COMMIT_SHORT_SHA $CI_REGISTRY_IMAGE:latest
-    - docker push $IMAGE_TAG
-    - docker push $CI_REGISTRY_IMAGE:latest
+    - >
+      for img in api web; do
+      docker load -i $img.tar;
+      docker tag collector-$img:$CI_COMMIT_SHORT_SHA $CI_REGISTRY_IMAGE/$img:$CI_COMMIT_SHORT_SHA;
+      docker tag collector-$img:$CI_COMMIT_SHORT_SHA $CI_REGISTRY_IMAGE/$img:latest;
+      docker push $CI_REGISTRY_IMAGE/$img:$CI_COMMIT_SHORT_SHA;
+      docker push $CI_REGISTRY_IMAGE/$img:latest;
+      done

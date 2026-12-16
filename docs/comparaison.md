@@ -2,7 +2,7 @@
 
 ## Ce que la démo montre
 
-Le même pipeline (lint → tests → scans sécurité → build image → scan image → publication) écrit dans les deux outils.
+Le même pipeline (tests Spring Boot + Next.js → scans sécurité → build des 2 images → scan des images → publication) écrit dans les deux outils.
 
 ## Tableau comparatif
 
@@ -14,6 +14,8 @@ Le même pipeline (lint → tests → scans sécurité → build image → scan 
 | Scans sécurité intégrés | CodeQL (gratuit pour les dépôts publics) ; Dependabot | SAST, Secret Detection gratuits ; Dependency/Container Scanning et tableau de bord sécurité = offre Ultimate |
 | Registre d'images | GHCR | GitLab Container Registry intégré |
 | Docker dans le pipeline | Docker déjà installé sur le runner | il faut Docker-in-Docker (`services: docker:dind`) |
+| Java / Maven | action `setup-java` + cache Maven intégré | image `maven:3.9-eclipse-temurin-21` + cache déclaré à la main |
+| Rapports de tests | via artefacts ou actions tierces | rapports JUnit et % de couverture affichés dans les merge requests |
 | Runners auto-hébergés | oui | oui (GitLab Runner, très utilisé en entreprise) |
 | Auto-hébergement de la plateforme | non (sauf GitHub Enterprise Server, payant) | oui, GitLab CE gratuit sur site |
 | Environnements / validation manuelle | `environment` + reviewers obligatoires | `environment` + `when: manual` |

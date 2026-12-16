@@ -1,5 +1,6 @@
 node_modules/
-coverage/
+.next/
+target/
 *.sarif
 *.log
 .env

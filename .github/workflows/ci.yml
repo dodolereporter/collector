@@ -1,5 +1,6 @@
 # Pipeline CI/CD Collector – version GitHub Actions
-# Étapes : lint -> tests -> scans sécurité -> build image -> scan image -> smoke test -> publication (main seulement)
+# Stack : Spring Boot (backend/) + Next.js (frontend/)
+# Étapes : lint/tests -> scans sécurité -> build images -> scan images -> smoke test -> publication (main seulement)
 name: CI/CD Collector
 
 on:
@@ -13,41 +14,52 @@ permissions:
   contents: read
 
 env:
-  NODE_VERSION: "22"
-  IMAGE_NAME: ghcr.io/${{ github.repository }}
-  # Version de Trivy vérifiée saine (voir incident de mars 2026, CVE-2026-33634)
+  # Version de Trivy vérifiée saine (incident de mars 2026, CVE-2026-33634)
   TRIVY_IMAGE: aquasec/trivy:0.69.3
   GITLEAKS_IMAGE: zricethezav/gitleaks:v8.28.0
 
 jobs:
-  # ---------- 1. Qualité du code ----------
-  lint:
+  # ---------- 1. Backend : tests unitaires + intégration + couverture ----------
+  backend-test:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-java@v5
         with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-      - run: npm ci
-      - run: npm run lint
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Tests unitaires (JUnit) + intégration (Spring) + couverture JaCoCo (seuil 80 %)
+        run: ./mvnw -B verify
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rapport-couverture-backend
+          path: backend/target/site/jacoco/
 
-  # ---------- 2. Tests unitaires + intégration ----------
-  test:
+  # ---------- 2. Frontend : lint + tests + build ----------
+  frontend-test:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with:
-          node-version: ${{ env.NODE_VERSION }}
+          node-version: "22"
           cache: npm
+          cache-dependency-path: frontend/package-lock.json
       - run: npm ci
+      - name: Lint (ESLint)
+        run: npm run lint
       - name: Tests unitaires
-        run: npm run test:unit
-      - name: Tests d'intégration
-        run: npm run test:integration
-      - name: Couverture (seuil 80 %)
-        run: npm run test:coverage
+        run: npm test
+      - name: Build Next.js
+        run: npm run build
 
   # ---------- 3. Scans de sécurité (en parallèle des tests) ----------
   secrets-scan:
@@ -60,16 +72,14 @@ jobs:
       - run: docker run --rm -v "$PWD:/repo" $GITLEAKS_IMAGE git /repo --no-banner --redact -v
 
   dependency-scan:
-    name: Dépendances (npm audit + Trivy)
+    name: Dépendances + config (Trivy, npm audit)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - name: npm audit
+      - name: npm audit (frontend)
+        working-directory: frontend
         run: npm audit --audit-level=high
-      - name: Trivy (fichiers du dépôt)
+      - name: Trivy (pom.xml, package-lock.json, Dockerfiles)
         run: |
           docker run --rm -v "$PWD:/src" $TRIVY_IMAGE fs /src \
             --scanners vuln,misconfig --severity HIGH,CRITICAL --exit-code 1
@@ -80,36 +90,51 @@ jobs:
     permissions:
       contents: read
       security-events: write # pour afficher les alertes dans l'onglet Security
+    strategy:
+      matrix:
+        language: [java-kotlin, javascript-typescript]
     steps:
       - uses: actions/checkout@v6
       - uses: github/codeql-action/init@v4
         with:
-          languages: javascript-typescript
+          languages: ${{ matrix.language }}
+          build-mode: none
       - uses: github/codeql-action/analyze@v4
 
-  # ---------- 4. Build + scan de l'image + smoke test ----------
+  # ---------- 4. Build des images + scan + smoke test ----------
   build:
-    needs: [lint, test, secrets-scan, dependency-scan, sast]
+    needs: [backend-test, frontend-test, secrets-scan, dependency-scan, sast]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - name: Build de l'image Docker
-        run: docker build -t collector-api:${{ github.sha }} .
-      - name: Smoke test (le conteneur démarre et répond)
+      - name: Build des images Docker
         run: |
-          docker run -d --name smoke -p 3000:3000 -e APP_VERSION=${{ github.sha }} collector-api:${{ github.sha }}
-          for i in $(seq 1 10); do curl -fsS http://localhost:3000/health && exit 0; sleep 1; done
-          docker logs smoke; exit 1
-      - name: Sauvegarde de l'image (fichier tar)
-        run: docker save collector-api:${{ github.sha }} -o image.tar
-      - name: Scan de l'image (Trivy)
+          docker build -t collector-api:${{ github.sha }} backend
+          docker build -t collector-web:${{ github.sha }} frontend
+      - name: Sauvegarde des images (fichiers tar)
         run: |
-          docker run --rm -v "$PWD:/work" $TRIVY_IMAGE image --input /work/image.tar \
-            --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
+          docker save collector-api:${{ github.sha }} -o api.tar
+          docker save collector-web:${{ github.sha }} -o web.tar
+      - name: Scan des images (Trivy)
+        run: |
+          for img in api web; do
+            docker run --rm -v "$PWD:/work" $TRIVY_IMAGE image --input /work/$img.tar \
+              --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
+          done
+      - name: Smoke test (l'API et le front démarrent et se parlent)
+        run: |
+          docker network create collector
+          docker run -d --name api --network collector collector-api:${{ github.sha }}
+          docker run -d --name web --network collector -p 3000:3000 -e API_URL=http://api:8080 collector-web:${{ github.sha }}
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:3000/ | grep -q "Abbey Road"; then echo "OK"; exit 0; fi
+            sleep 2
+          done
+          docker logs api; docker logs web; exit 1
       - uses: actions/upload-artifact@v4
         with:
-          name: image
-          path: image.tar
+          name: images
+          path: "*.tar"
           retention-days: 1
 
   # ---------- 5. Livraison (seulement sur main) ----------
@@ -117,21 +142,23 @@ jobs:
     needs: build
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
-    environment: production # possibilité d'ajouter une validation manuelle dans les réglages
+    environment: production # on peut ajouter une validation manuelle dans les réglages du dépôt
     permissions:
       contents: read
-      packages: write # pour pousser l'image dans GitHub Container Registry
+      packages: write # pour pousser dans GitHub Container Registry
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: image
-      - run: docker load -i image.tar
+          name: images
       - name: Connexion au registre GHCR
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-      - name: Publication de l'image
+      - name: Publication des images
         run: |
-          IMAGE=$(echo "$IMAGE_NAME" | tr '[:upper:]' '[:lower:]')
-          docker tag collector-api:${{ github.sha }} $IMAGE:${{ github.sha }}
-          docker tag collector-api:${{ github.sha }} $IMAGE:latest
-          docker push $IMAGE:${{ github.sha }}
-          docker push $IMAGE:latest
+          REGISTRY=ghcr.io/$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+          for img in api web; do
+            docker load -i $img.tar
+            docker tag collector-$img:${{ github.sha }} $REGISTRY/$img:${{ github.sha }}
+            docker tag collector-$img:${{ github.sha }} $REGISTRY/$img:latest
+            docker push $REGISTRY/$img:${{ github.sha }}
+            docker push $REGISTRY/$img:latest
+          done
