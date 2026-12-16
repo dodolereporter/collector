@@ -10,9 +10,9 @@ variable "hostname" {
 }
 
 variable "image_registry" {
-  description = "Registre des images publiées par la CI (GHCR)."
+  description = "Registre des images publiées par la CI (images collector-api et collector-web)."
   type        = string
-  default     = "ghcr.io/dodolereporter/collector"
+  default     = "ghcr.io/dodolereporter"
 }
 
 variable "api_image_tag" {

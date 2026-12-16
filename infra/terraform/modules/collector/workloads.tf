@@ -4,7 +4,7 @@ locals {
 
   components = {
     api = {
-      image    = "${var.image_registry}/api:${var.api_image_tag}"
+      image    = "${var.image_registry}/collector-api:${var.api_image_tag}"
       port     = 8080
       replicas = var.api_replicas
       # L'image crée un utilisateur système ; on force un UID non root connu.
@@ -22,7 +22,7 @@ locals {
       limits        = { memory = "512Mi" }
     }
     web = {
-      image    = "${var.image_registry}/web:${var.web_image_tag}"
+      image    = "${var.image_registry}/collector-web:${var.web_image_tag}"
       port     = 3000
       replicas = var.web_replicas
       uid      = 1000 # utilisateur "node" de l'image officielle
