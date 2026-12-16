@@ -1,0 +1,3 @@
+# Faux positif : "passwordKey" est le NOM d'une clé de Secret, pas un mot de passe.
+# (ligne corrigée dans le commit suivant ; cette entrée couvre l'historique de la PR)
+0ec7a90db507c5ecd07dae7d9f74650afb9b8a03:infra/terraform/modules/monitoring/main.tf:hashicorp-tf-password:49
