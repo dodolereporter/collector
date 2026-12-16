@@ -10,7 +10,8 @@ RUN ./mvnw -B -q package -DskipTests
 # Étape 2 : image finale avec seulement le JRE, sans droits root
 FROM eclipse-temurin:21-jre-alpine
 WORKDIR /app
-RUN addgroup -S collector && adduser -S collector -G collector
+# Mise à jour des paquets du système (corrige les failles connues de l'image de base)
+RUN apk upgrade --no-cache && addgroup -S collector && adduser -S collector -G collector
 COPY --from=build /app/target/collector-api-*.jar app.jar
 USER collector
 EXPOSE 8080
