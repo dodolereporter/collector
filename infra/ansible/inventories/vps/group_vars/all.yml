@@ -14,7 +14,6 @@ ingress_mode: hostport
 
 # Vrais certificats publics (HTTP-01 via la Gateway Traefik).
 letsencrypt_enabled: true
-letsencrypt_email: CHANGEZ-MOI@example.org
 
 # Pare-feu UFW : seuls SSH, HTTP et HTTPS sont ouverts à tous.
 firewall_enabled: true

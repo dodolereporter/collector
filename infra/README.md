@@ -85,20 +85,25 @@ Mot de passe Grafana : `terraform -chdir=terraform/envs/lab output -raw grafana_
 Si les images GHCR sont privées : copiez `terraform/envs/lab/terraform.tfvars.example`
 en `terraform.tfvars` et donnez un jeton GitHub **en lecture seule** (`read:packages`).
 
-## B. VPS avec votre domaine
+## B. VPS avec votre domaine (OuiHeberg, Debian 13, 8 Go)
 
-Prérequis : un VPS **Ubuntu 24.04** vierge, **4 Go de RAM minimum** (8 Go avec le monitoring),
-un utilisateur `sudo` avec votre clé SSH.
+Cible : `https://collector.cyber-dodo.fr` (et `https://grafana.cyber-dodo.fr`).
+Le VPS doit être une **VM KVM** (pas un conteneur LXC/OpenVZ) : Ansible le vérifie avant de commencer.
+Les commandes se lancent depuis la VM `admin` (ou tout Linux/macOS/WSL avec Ansible et Terraform).
 
-1. **DNS** : chez votre registrar, créez deux enregistrements **A** vers l'IP du VPS :
-   `collector.mon-domaine.fr` et `grafana.mon-domaine.fr`.
-2. **Inventaire** : `cp ansible/inventories/vps/hosts.yml.example ansible/inventories/vps/hosts.yml`,
-   mettez l'IP et l'utilisateur. Dans `ansible/inventories/vps/group_vars/all.yml`, mettez votre e-mail
-   (`letsencrypt_email`) et **votre IP en /32** dans `firewall_api_allowed_cidrs`.
-3. **Cluster** : `make cluster ENV=vps`
-4. **Application** : `cp terraform/envs/vps/terraform.tfvars.example terraform/envs/vps/terraform.tfvars`,
-   mettez le domaine et l'e-mail, puis `make deploy ENV=vps`.
-   Commencez avec `letsencrypt_staging = true` (pas de limite de quota), puis passez à `false`.
+1. **DNS** : dans la zone `cyber-dodo.fr`, créez deux enregistrements **A** vers l'IP du VPS :
+   `collector` et `grafana`. Vérifiez avec `dig +short collector.cyber-dodo.fr`.
+2. **Clé SSH** : `ssh-copy-id root@IP_DU_VPS` (une seule fois).
+3. **Inventaire** : `cp ansible/inventories/vps/hosts.yml.example ansible/inventories/vps/hosts.yml`,
+   mettez l'IP du VPS. Dans `ansible/inventories/vps/group_vars/all.yml`, mettez **votre IP en /32**
+   dans `firewall_api_allowed_cidrs` (accès à l'API Kubernetes).
+4. **Utilisateur d'admin** : `make bootstrap-vps` crée l'utilisateur `deploy` (sudo, votre clé).
+   Après `make cluster`, la connexion root et les mots de passe SSH sont interdits.
+5. **Cluster** : `make cluster ENV=vps` (~10 min).
+6. **Application** : `cp terraform/envs/vps/terraform.tfvars.example terraform/envs/vps/terraform.tfvars`,
+   mettez votre e-mail, puis `make deploy ENV=vps`.
+   Gardez `letsencrypt_staging = true` au premier essai (pas de limite de quota), puis passez à `false`
+   et relancez `make deploy ENV=vps` pour avoir un certificat reconnu par les navigateurs.
 
 Sur le VPS il n'y a pas de MetalLB : Traefik écoute directement sur les ports 80/443 de la machine.
 Le pare-feu n'ouvre que 22, 80 et 443 à tous, et 6443 (API Kubernetes) seulement aux IP autorisées.

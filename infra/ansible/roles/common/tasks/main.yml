@@ -1,5 +1,26 @@
 ---
 # Prépare l'OS de chaque nœud pour Kubernetes.
+# Vérifications avant de toucher à la machine.
+- name: Vérifier que l'OS est supporté (Ubuntu 24.04, Debian 12 ou 13)
+  ansible.builtin.assert:
+    that: >-
+      (ansible_distribution == 'Ubuntu' and ansible_distribution_version is version('24.04', '>='))
+      or (ansible_distribution == 'Debian' and ansible_distribution_major_version | int >= 12)
+    fail_msg: "OS non supporté : {{ ansible_distribution }} {{ ansible_distribution_version }}"
+
+# Un VPS "conteneur" (LXC, OpenVZ) ne peut pas faire tourner Kubernetes : il faut une vraie VM (KVM).
+- name: Vérifier que la machine est une vraie VM (pas un conteneur)
+  ansible.builtin.assert:
+    that: ansible_virtualization_type not in ['lxc', 'openvz', 'docker', 'container', 'systemd-nspawn']
+    fail_msg: >-
+      Virtualisation "{{ ansible_virtualization_type }}" : Kubernetes (kubeadm) a besoin d'une VM KVM
+      ou d'une machine physique. Demandez un VPS KVM à l'hébergeur.
+
+- name: Vérifier la mémoire (2 Go minimum pour kubeadm)
+  ansible.builtin.assert:
+    that: ansible_memtotal_mb >= 1800
+    fail_msg: "Seulement {{ ansible_memtotal_mb }} Mo de RAM : il faut au moins 2 Go."
+
 - name: Installer les paquets de base
   ansible.builtin.apt:
     name: "{{ common_packages }}"

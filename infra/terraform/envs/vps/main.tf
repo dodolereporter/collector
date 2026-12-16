@@ -1,4 +1,4 @@
-# Environnement "vps" : cluster kubeadm à 1 nœud sur le VPS, avec un vrai domaine
+# Environnement "vps" : cluster kubeadm à 1 nœud sur le VPS OuiHeberg (Debian 13), avec un vrai domaine
 # et de vrais certificats Let's Encrypt.
 #   cd infra/terraform/envs/vps && terraform init && terraform apply
 
@@ -15,7 +15,7 @@ provider "helm" {
 module "collector" {
   source = "../../modules/collector"
 
-  hostname          = "${var.app_subdomain}.${var.domain}"
+  hostname          = var.app_hostname
   api_image_tag     = var.image_tag
   web_image_tag     = var.image_tag
   registry_username = var.registry_username
@@ -34,7 +34,7 @@ module "monitoring" {
   source = "../../modules/monitoring"
   count  = var.monitoring_enabled ? 1 : 0
 
-  grafana_hostname    = "${var.grafana_subdomain}.${var.domain}"
+  grafana_hostname    = var.grafana_hostname
   retention           = "7d"
   tls_mode            = "letsencrypt"
   letsencrypt_email   = var.letsencrypt_email

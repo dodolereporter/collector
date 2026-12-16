@@ -4,21 +4,16 @@ variable "kubeconfig" {
   default     = "../../../.kube/vps.conf"
 }
 
-variable "domain" {
-  description = "Votre nom de domaine (ex. mon-domaine.fr). Les enregistrements DNS A doivent pointer vers le VPS."
+variable "app_hostname" {
+  description = "Nom DNS de l'application. Un enregistrement DNS A doit pointer vers l'IP du VPS."
   type        = string
+  default     = "collector.cyber-dodo.fr"
 }
 
-variable "app_subdomain" {
-  description = "Sous-domaine de l'application."
+variable "grafana_hostname" {
+  description = "Nom DNS de Grafana (enregistrement A vers le VPS aussi)."
   type        = string
-  default     = "collector"
-}
-
-variable "grafana_subdomain" {
-  description = "Sous-domaine de Grafana."
-  type        = string
-  default     = "grafana"
+  default     = "grafana.cyber-dodo.fr"
 }
 
 variable "letsencrypt_email" {
@@ -52,7 +47,7 @@ variable "registry_token" {
 }
 
 variable "monitoring_enabled" {
-  description = "Installer Prometheus + Grafana (~1,5 Go de RAM : VPS de 8 Go conseillé)."
+  description = "Installer Prometheus + Grafana (~1,5 Go de RAM : OK avec le VPS de 8 Go)."
   type        = bool
-  default     = false
+  default     = true
 }

@@ -42,6 +42,7 @@ jobs:
             ansible-playbook -i inventories/$env/hosts.yml site.yml --syntax-check
           done
           ansible-playbook reset.yml security-scan.yml --syntax-check
+          ansible-playbook -i inventories/vps/hosts.yml bootstrap-vps.yml --syntax-check
       - run: ansible-lint
 
   # ---------- 2. Terraform : format + validation ----------

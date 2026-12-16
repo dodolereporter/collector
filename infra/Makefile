@@ -8,7 +8,7 @@ TF_DIR := terraform/envs/$(ENV)
 export ANSIBLE_CONFIG := $(CURDIR)/ansible/ansible.cfg
 export KUBECONFIG := $(CURDIR)/.kube/$(ENV).conf
 
-.PHONY: help vms collections cluster deploy all status scan lint destroy-app reset-cluster
+.PHONY: help vms collections bootstrap-vps cluster deploy all status scan lint destroy-app reset-cluster
 
 help: ## Affiche cette aide
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  make %-14s %s\n", $$1, $$2}'
@@ -19,6 +19,9 @@ vms: ## (sur votre PC) Crée les 4 VMs avec Vagrant + VMware
 
 collections:
 	cd ansible && ansible-galaxy collection install -r requirements.yml
+
+bootstrap-vps: collections ## (VPS, une fois) Crée l'utilisateur deploy depuis root
+	cd ansible && ansible-playbook -i inventories/vps/hosts.yml bootstrap-vps.yml
 
 cluster: collections ## Installe Kubernetes + la plateforme avec Ansible
 	cd ansible && ansible-playbook -i inventories/$(ENV)/hosts.yml site.yml

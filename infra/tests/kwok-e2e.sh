@@ -68,6 +68,6 @@ check_env() {
 }
 
 check_env lab -var monitoring_enabled=false
-check_env vps -var domain=example.org -var letsencrypt_email=ci@example.org -var letsencrypt_staging=true
+check_env vps -var app_hostname=collector.example.org -var grafana_hostname=grafana.example.org -var monitoring_enabled=false -var letsencrypt_email=ci@example.org -var letsencrypt_staging=true
 
 echo "=== Test e2e Terraform : OK"

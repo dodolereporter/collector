@@ -1,0 +1,49 @@
+---
+# Première connexion au VPS (une seule fois), en root avec votre clé SSH :
+#   ssh-copy-id root@IP_DU_VPS
+#   ansible-playbook -i inventories/vps/hosts.yml bootstrap-vps.yml
+# Crée l'utilisateur "deploy" (sudo, clé SSH copiée depuis root).
+# Ensuite site.yml se connecte en "deploy" et interdit la connexion root.
+- name: Créer l'utilisateur d'administration du VPS
+  hosts: control_plane
+  remote_user: root
+  gather_facts: false
+  vars:
+    ansible_user: root
+    deploy_user: deploy
+  tasks:
+    - name: Installer Python et sudo (Debian minimal)
+      ansible.builtin.raw: test -x /usr/bin/python3 && command -v sudo || (apt-get update -q && apt-get install -y -q python3 sudo)
+      changed_when: false
+
+    - name: Créer l'utilisateur {{ deploy_user }}
+      ansible.builtin.user:
+        name: "{{ deploy_user }}"
+        groups: [sudo]
+        append: true
+        shell: /bin/bash
+        password: "!"   # pas de mot de passe : connexion par clé seulement
+
+    - name: Autoriser sudo sans mot de passe pour {{ deploy_user }}
+      ansible.builtin.copy:
+        dest: "/etc/sudoers.d/90-{{ deploy_user }}"
+        content: "{{ deploy_user }} ALL=(ALL) NOPASSWD:ALL\n"
+        mode: "0440"
+        validate: visudo -cf %s
+
+    - name: Créer ~/.ssh pour {{ deploy_user }}
+      ansible.builtin.file:
+        path: "/home/{{ deploy_user }}/.ssh"
+        state: directory
+        owner: "{{ deploy_user }}"
+        group: "{{ deploy_user }}"
+        mode: "0700"
+
+    - name: Copier les clés SSH de root vers {{ deploy_user }}
+      ansible.builtin.copy:
+        src: /root/.ssh/authorized_keys
+        dest: "/home/{{ deploy_user }}/.ssh/authorized_keys"
+        remote_src: true
+        owner: "{{ deploy_user }}"
+        group: "{{ deploy_user }}"
+        mode: "0600"

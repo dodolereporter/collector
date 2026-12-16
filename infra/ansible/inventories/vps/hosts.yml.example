@@ -1,13 +1,14 @@
-# Copier en hosts.yml et remplacer les valeurs (hosts.yml est ignoré par git).
+# Copier en hosts.yml et remplacer l'IP (hosts.yml est ignoré par git).
+# VPS OuiHeberg, Debian 13, 8 Go. Utilisateur "deploy" créé par bootstrap-vps.yml.
 all:
   vars:
-    ansible_user: deploy                     # utilisateur sudo avec clé SSH
-    ansible_ssh_private_key_file: ~/.ssh/id_ed25519
+    ansible_user: deploy
+    ansible_ssh_private_key_file: ~/.ssh/id_ed25519   # votre clé (copiée avec ssh-copy-id)
   children:
     control_plane:
       hosts:
         vps1:
-          ansible_host: 203.0.113.10         # IP publique du VPS
+          ansible_host: 203.0.113.10                   # IP publique du VPS
     workers:
       hosts: {}
     k8s_cluster:
