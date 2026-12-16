@@ -1,0 +1,71 @@
+---
+# --- SSH ---------------------------------------------------------------------
+# Sécurité : on vérifie d'abord que la clé SSH marche (on est connecté avec),
+# donc couper le mot de passe ne bloque pas l'accès.
+- name: Durcir la configuration SSH
+  ansible.builtin.template:
+    src: sshd-hardening.conf.j2
+    dest: /etc/ssh/sshd_config.d/10-hardening.conf
+    mode: "0644"
+    validate: /usr/sbin/sshd -t -f %s
+  when: ssh_hardening_enabled
+  notify: Redémarrer ssh
+
+# --- Mises à jour de sécurité automatiques -----------------------------------
+- name: Activer les mises à jour de sécurité automatiques
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/20auto-upgrades
+    mode: "0644"
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+
+# --- Pare-feu (VPS) ------------------------------------------------------------
+- name: Pare-feu UFW
+  when: firewall_enabled
+  block:
+    - name: Installer UFW et fail2ban
+      ansible.builtin.apt:
+        name: [ufw, fail2ban]
+        state: present
+
+    # Le trafic entre pods passe par la chaîne FORWARD : il doit rester autorisé.
+    - name: Autoriser le routage des paquets (réseau des pods)
+      ansible.builtin.lineinfile:
+        path: /etc/default/ufw
+        regexp: '^DEFAULT_FORWARD_POLICY='
+        line: 'DEFAULT_FORWARD_POLICY="ACCEPT"'
+
+    - name: Ouvrir les ports publics (SSH, HTTP, HTTPS)
+      community.general.ufw:
+        rule: allow
+        port: "{{ item }}"
+        proto: tcp
+      loop: "{{ firewall_public_tcp_ports }}"
+
+    - name: Ouvrir l'API Kubernetes seulement aux réseaux autorisés
+      community.general.ufw:
+        rule: allow
+        port: "6443"
+        proto: tcp
+        from_ip: "{{ item }}"
+      loop: "{{ firewall_api_allowed_cidrs }}"
+
+    - name: Autoriser le trafic interne du cluster (pods et services)
+      community.general.ufw:
+        rule: allow
+        from_ip: "{{ item }}"
+      loop: ["{{ pod_cidr }}", "{{ service_cidr }}"]
+
+    - name: Bloquer tout le reste en entrée et activer UFW
+      community.general.ufw:
+        state: enabled
+        policy: deny
+        direction: incoming
+
+    - name: Activer fail2ban (bannit les IP qui attaquent SSH)
+      ansible.builtin.service:
+        name: fail2ban
+        state: started
+        enabled: true
+      when: fail2ban_enabled

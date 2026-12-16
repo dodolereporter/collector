@@ -1,0 +1,27 @@
+---
+# ATTENTION : détruit le cluster (kubeadm reset) sur tous les nœuds.
+#   ansible-playbook -i inventories/lab/hosts.yml reset.yml -e confirm_reset=yes
+- name: Détruire le cluster Kubernetes
+  hosts: k8s_cluster
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Vérifier la confirmation
+      ansible.builtin.assert:
+        that: confirm_reset | default('no') == 'yes'
+        fail_msg: "Ajoutez -e confirm_reset=yes pour confirmer la destruction du cluster."
+
+    - name: Lancer kubeadm reset
+      ansible.builtin.command: kubeadm reset --force
+      changed_when: true
+
+    - name: Supprimer les fichiers restants (CNI, kubeconfig, clé de chiffrement)
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/cni/net.d
+        - /etc/kubernetes/enc
+        - /etc/kubernetes/platform
+        - /var/lib/calico
+        - "/home/{{ ansible_user }}/.kube"

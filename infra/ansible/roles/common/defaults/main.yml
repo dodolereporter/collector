@@ -1,0 +1,14 @@
+common_packages:
+  - python3-debian     # requis par le module deb822_repository
+  - sudo
+  - apt-transport-https
+  - ca-certificates
+  - curl
+  - gnupg
+  - jq
+  - chrony              # heure synchronisée : obligatoire pour les certificats et etcd
+  - conntrack
+  - socat
+  - ipset
+  - unattended-upgrades # correctifs de sécurité de l'OS automatiques
+timezone: Europe/Paris

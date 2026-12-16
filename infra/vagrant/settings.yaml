@@ -1,0 +1,30 @@
+# Réglages du lab. Changez la RAM ou le nombre de workers ici, pas dans le Vagrantfile.
+box: bento/ubuntu-24.04          # existe pour VMware (amd64 et arm64 / Mac Apple Silicon)
+box_version: ">= 202508.03.0"
+network_prefix: "192.168.56"     # réseau privé host-only entre les VMs
+
+machines:
+  # Le control plane Kubernetes (API server, etcd, scheduler...)
+  - name: k8s-cp1
+    ip_suffix: 10
+    cpus: 2
+    memory: 4096
+    role: control_plane
+  # Les workers : ils font tourner les pods de l'application
+  - name: k8s-w1
+    ip_suffix: 11
+    cpus: 2
+    memory: 3072
+    role: worker
+  - name: k8s-w2
+    ip_suffix: 12
+    cpus: 2
+    memory: 3072
+    role: worker
+  # Machine d'administration (bastion) : lance Ansible, Terraform, kubectl.
+  # Créée en dernier pour que les autres VMs soient déjà prêtes.
+  - name: admin
+    ip_suffix: 5
+    cpus: 1
+    memory: 1024
+    role: admin

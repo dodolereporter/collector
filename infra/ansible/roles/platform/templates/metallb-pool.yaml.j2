@@ -1,0 +1,18 @@
+# Plage d'IP que MetalLB donne aux services de type LoadBalancer.
+apiVersion: metallb.io/v1beta1
+kind: IPAddressPool
+metadata:
+  name: lab-pool
+  namespace: metallb-system
+spec:
+  addresses:
+    - {{ metallb_address_pool }}
+---
+# Mode L2 : MetalLB répond aux requêtes ARP pour ces IP sur le réseau privé.
+apiVersion: metallb.io/v1beta1
+kind: L2Advertisement
+metadata:
+  name: lab-l2
+  namespace: metallb-system
+spec:
+  ipAddressPools: [lab-pool]

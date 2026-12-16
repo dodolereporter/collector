@@ -1,0 +1,31 @@
+# Politique d'audit de l'API Kubernetes (générée par Ansible).
+apiVersion: audit.k8s.io/v1
+kind: Policy
+omitStages: [RequestReceived]
+rules:
+  # Le contenu des Secrets n'est jamais écrit dans le journal.
+  - level: Metadata
+    resources:
+      - group: ""
+        resources: [secrets, configmaps]
+      - group: authentication.k8s.io
+        resources: [tokenreviews]
+  # Bruit inutile : lectures des composants système.
+  - level: None
+    users: ["system:kube-proxy"]
+    verbs: [watch]
+  - level: None
+    nonResourceURLs: ["/healthz*", "/livez*", "/readyz*", "/version"]
+  - level: None
+    userGroups: ["system:nodes"]
+    verbs: [get, list, watch]
+  # Toute modification : on garde la requête complète.
+  - level: RequestResponse
+    verbs: [create, update, patch, delete, deletecollection]
+    resources:
+      - group: ""
+      - group: apps
+      - group: rbac.authorization.k8s.io
+      - group: networking.k8s.io
+  # Le reste : seulement les métadonnées (qui, quoi, quand).
+  - level: Metadata

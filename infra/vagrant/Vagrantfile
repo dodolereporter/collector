@@ -1,0 +1,89 @@
+# -*- mode: ruby -*-
+# Lab Kubernetes Collector : 3 nœuds Kubernetes + 1 machine d'administration.
+# Fournisseur : VMware Workstation (Windows/Linux) ou VMware Fusion (macOS)
+# avec le plugin "vagrant-vmware-desktop" et le "Vagrant VMware Utility".
+#
+#   vagrant up                  # crée les 4 VMs
+#   vagrant ssh admin           # puis : cd /collector/infra && make cluster deploy
+
+require "yaml"
+require "openssl"
+require "base64"
+require "fileutils"
+
+Vagrant.require_version ">= 2.4.0"
+
+SETTINGS = YAML.load_file(File.join(__dir__, "settings.yaml"))
+NET = SETTINGS.fetch("network_prefix")
+MACHINES = SETTINGS.fetch("machines")
+
+# --- Clé SSH du lab -----------------------------------------------------------
+# La VM "admin" se connecte aux nœuds avec une clé propre au lab (pas la clé
+# "insecure" de Vagrant). Elle est créée une seule fois, en Ruby, pour marcher
+# aussi sous Windows sans ssh-keygen. Le dossier .keys/ est ignoré par git.
+KEY_DIR = File.join(__dir__, ".keys")
+PRIV_KEY = File.join(KEY_DIR, "lab_id_rsa")
+PUB_KEY = "#{PRIV_KEY}.pub"
+
+def ssh_string(str)
+  [str.bytesize].pack("N") + str
+end
+
+def ssh_mpint(num)
+  bytes = num.to_s(2)
+  bytes = "\x00".b + bytes if bytes.getbyte(0) & 0x80 != 0
+  ssh_string(bytes)
+end
+
+unless File.exist?(PRIV_KEY)
+  FileUtils.mkdir_p(KEY_DIR)
+  key = OpenSSL::PKey::RSA.new(4096)
+  File.write(PRIV_KEY, key.to_pem)
+  File.chmod(0o600, PRIV_KEY)
+  blob = ssh_string("ssh-rsa") + ssh_mpint(key.e) + ssh_mpint(key.n)
+  File.write(PUB_KEY, "ssh-rsa #{Base64.strict_encode64(blob)} collector-lab\n")
+end
+LAB_PUB_KEY = File.read(PUB_KEY).strip
+
+HOSTS_ENTRIES = MACHINES.map { |m| "#{NET}.#{m["ip_suffix"]} #{m["name"]}" }.join("\n")
+
+Vagrant.configure("2") do |config|
+  config.vm.box = SETTINGS.fetch("box")
+  config.vm.box_version = SETTINGS["box_version"] if SETTINGS["box_version"]
+  config.vm.box_check_update = false
+  # Le dépôt est partagé seulement avec la VM admin (voir plus bas).
+  config.vm.synced_folder ".", "/vagrant", disabled: true
+
+  MACHINES.each do |m|
+    config.vm.define m["name"] do |node|
+      node.vm.hostname = m["name"]
+      node.vm.network "private_network", ip: "#{NET}.#{m["ip_suffix"]}"
+
+      node.vm.provider "vmware_desktop" do |v|
+        v.gui = false
+        v.linked_clone = true
+        v.vmx["displayName"] = "collector-#{m["name"]}"
+        v.vmx["memsize"] = m["memory"].to_s
+        v.vmx["numvcpus"] = m["cpus"].to_s
+      end
+
+      # Commun à toutes les VMs : /etc/hosts + clé SSH du lab autorisée.
+      node.vm.provision "base", type: "shell", inline: <<~SHELL
+        set -eu
+        sed -i '/# collector-lab$/d' /etc/hosts
+        while read -r line; do echo "$line # collector-lab" >> /etc/hosts; done <<'HOSTS'
+        #{HOSTS_ENTRIES}
+        HOSTS
+        install -d -m 700 -o vagrant -g vagrant /home/vagrant/.ssh
+        grep -qF "#{LAB_PUB_KEY}" /home/vagrant/.ssh/authorized_keys || echo "#{LAB_PUB_KEY}" >> /home/vagrant/.ssh/authorized_keys
+      SHELL
+
+      next unless m["role"] == "admin"
+
+      # VM admin : le dépôt complet + la clé privée + les outils (Ansible, Terraform...).
+      node.vm.synced_folder "../..", "/collector"
+      node.vm.provision "lab-key", type: "file", source: PRIV_KEY, destination: "/home/vagrant/.ssh/id_lab"
+      node.vm.provision "tools", type: "shell", path: "scripts/admin-tools.sh"
+    end
+  end
+end

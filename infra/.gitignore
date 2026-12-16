@@ -1,0 +1,13 @@
+.kube/
+reports/
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+.terraform.tfstate.lock.info
+collections/
+# Lock des providers : généré par "terraform init" sur votre machine
+# (le CI le recrée). À committer plus tard depuis une machine avec accès au registre :
+#   terraform providers lock -platform=linux_amd64 -platform=linux_arm64 -platform=darwin_arm64 -platform=windows_amd64
+.terraform.lock.hcl

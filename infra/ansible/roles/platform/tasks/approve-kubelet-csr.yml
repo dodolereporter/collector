@@ -1,0 +1,20 @@
+---
+# Chaque kubelet demande un certificat serveur (CSR "kubelet-serving").
+# Kubernetes ne les approuve pas tout seul : on approuve SEULEMENT les CSR
+# envoyés par les nœuds de l'inventaire (pas n'importe quelle demande).
+- name: Copier le script d'approbation des CSR
+  ansible.builtin.copy:
+    src: approve-kubelet-csr.sh
+    dest: /usr/local/sbin/approve-kubelet-csr
+    mode: "0750"
+
+# On recommence tant qu'il restait des demandes (un kubelet peut être en retard).
+- name: Approuver les certificats serveur des kubelets
+  ansible.builtin.command:
+    argv: "{{ ['/usr/local/sbin/approve-kubelet-csr'] + groups['k8s_cluster'] }}"
+  register: platform_csr
+  until: "'aucune demande en attente' in platform_csr.stdout"
+  retries: 6
+  delay: 10
+  changed_when: "'approuvé' in platform_csr.stdout"
+  environment: "{{ kubectl_env }}"

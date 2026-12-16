@@ -1,0 +1,14 @@
+crds:
+  enabled: true
+  keep: true
+# Permet à cert-manager de lire les Gateway (validation HTTP-01 Let's Encrypt).
+config:
+  apiVersion: controller.config.cert-manager.io/v1alpha1
+  kind: ControllerConfiguration
+  enableGatewayAPI: true
+prometheus:
+  enabled: true
+resources:
+  requests:
+    cpu: 10m
+    memory: 64Mi

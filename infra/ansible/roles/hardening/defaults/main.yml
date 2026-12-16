@@ -1,0 +1,10 @@
+# SSH : connexion par clé seulement, pas de root.
+ssh_hardening_enabled: true
+# Pare-feu UFW (activé sur le VPS, pas sur le lab).
+firewall_enabled: false
+firewall_api_allowed_cidrs: []
+# Ports ouverts à tous quand le pare-feu est actif.
+firewall_public_tcp_ports: [22, 80, 443]
+pod_cidr: 10.244.0.0/16
+service_cidr: 10.96.0.0/12
+fail2ban_enabled: "{{ firewall_enabled }}"

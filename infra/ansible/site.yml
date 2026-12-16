@@ -1,0 +1,33 @@
+---
+# Installe un cluster Kubernetes complet (kubeadm) puis la plateforme.
+#   ansible-playbook -i inventories/lab/hosts.yml site.yml
+#   ansible-playbook -i inventories/vps/hosts.yml site.yml
+
+- name: 1. Préparer tous les nœuds (OS, sécurité, containerd, paquets Kubernetes)
+  hosts: k8s_cluster
+  become: true
+  gather_facts: true
+  roles:
+    - common
+    - hardening
+    - containerd
+    - kubernetes
+
+- name: 2. Créer le control plane et le réseau des pods
+  hosts: control_plane[0]
+  become: true
+  roles:
+    - control_plane
+    - calico
+
+- name: 3. Ajouter les workers
+  hosts: workers
+  become: true
+  roles:
+    - worker
+
+- name: 4. Installer la plateforme (metrics-server, MetalLB, Traefik, cert-manager)
+  hosts: control_plane[0]
+  become: true
+  roles:
+    - platform

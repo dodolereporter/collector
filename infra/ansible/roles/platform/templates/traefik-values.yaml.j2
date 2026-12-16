@@ -1,0 +1,55 @@
+# Traefik = point d'entrée HTTP(S) du cluster, piloté par la Gateway API.
+providers:
+  kubernetesGateway:
+    enabled: true
+  kubernetesIngress:
+    enabled: false
+# La Gateway de l'application est créée par Terraform (pas celle du chart).
+gateway:
+  enabled: false
+gatewayClass:
+  enabled: true
+  name: traefik
+logs:
+  access:
+    enabled: true   # journal des accès : utile pour la supervision et les incidents
+  general:
+    level: INFO
+metrics:
+  prometheus:
+    service:
+      enabled: true
+ports:
+  web:
+    port: 8000
+    exposedPort: 80
+{% if ingress_mode == 'hostport' %}
+    hostPort: 80
+{% endif %}
+  websecure:
+    port: 8443
+    exposedPort: 443
+{% if ingress_mode == 'hostport' %}
+    hostPort: 443
+{% endif %}
+{% if ingress_mode == 'hostport' %}
+# VPS : Traefik écoute directement sur les ports 80/443 de la machine.
+service:
+  type: ClusterIP
+updateStrategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxUnavailable: 1
+    maxSurge: 0
+{% else %}
+service:
+  type: LoadBalancer
+  annotations:
+    metallb.io/loadBalancerIPs: "{{ ingress_lb_ip }}"
+{% endif %}
+resources:
+  requests:
+    cpu: 100m
+    memory: 64Mi
+  limits:
+    memory: 256Mi

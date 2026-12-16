@@ -1,0 +1,2 @@
+# containerd 2.x depuis le dépôt Docker (le paquet Ubuntu est trop ancien).
+containerd_package: containerd.io

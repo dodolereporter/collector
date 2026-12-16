@@ -1,0 +1,92 @@
+# Pipeline de l'infrastructure (IaC) : Vagrant, Ansible, Terraform.
+# Se lance seulement quand infra/ change. Le pipeline de l'application est ci.yml.
+name: Infra (IaC)
+
+on:
+  push:
+    branches: [main]
+    paths: ["infra/**", ".github/workflows/infra.yml"]
+  pull_request:
+    paths: ["infra/**", ".github/workflows/infra.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  TERRAFORM_VERSION: "1.17.3"
+  ANSIBLE_VERSION: "15.1.0"
+  KWOK_VERSION: "v0.8.0"
+  KUBECTL_VERSION: "v1.37.4"
+  # Version de Trivy vérifiée saine (incident de mars 2026, CVE-2026-33634)
+  TRIVY_IMAGE: aquasec/trivy:0.69.3
+
+jobs:
+  # ---------- 1. Ansible : syntaxe + bonnes pratiques (profil "production") ----------
+  ansible-lint:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra/ansible
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install "ansible==${ANSIBLE_VERSION}" ansible-lint
+      - run: ansible-galaxy collection install -r requirements.yml
+      - name: Vérification de syntaxe (lab + vps)
+        run: |
+          cp inventories/vps/hosts.yml.example inventories/vps/hosts.yml
+          for env in lab vps; do
+            ansible-playbook -i inventories/$env/hosts.yml site.yml --syntax-check
+          done
+          ansible-playbook reset.yml security-scan.yml --syntax-check
+          ansible-playbook -i inventories/vps/hosts.yml bootstrap-vps.yml --syntax-check
+      - run: ansible-lint
+
+  # ---------- 2. Terraform : format + validation ----------
+  terraform-validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+      - run: terraform fmt -check -recursive infra/terraform
+      - name: terraform validate (lab + vps)
+        run: |
+          for env in lab vps; do
+            terraform -chdir=infra/terraform/envs/$env init -backend=false -input=false
+            terraform -chdir=infra/terraform/envs/$env validate
+          done
+
+  # ---------- 3. Sécurité de l'IaC : mauvaises configurations (Trivy) ----------
+  iac-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Trivy config (Terraform, Kubernetes, Dockerfile)
+        run: |
+          docker run --rm -v "$PWD/infra:/src" $TRIVY_IMAGE config \
+            --exit-code 1 --severity HIGH,CRITICAL /src
+
+  # ---------- 4. Test d'intégration Terraform sur une API Kubernetes (kwok) ----------
+  terraform-e2e:
+    needs: [terraform-validate]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+      - name: Installer kwokctl et kubectl
+        run: |
+          base=https://github.com/kubernetes-sigs/kwok/releases/download/${KWOK_VERSION}
+          curl -fsSLo kwokctl "$base/kwokctl-linux-amd64"
+          curl -fsSLo kwok "$base/kwok-linux-amd64"
+          curl -fsSLo kubectl "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
+          sudo install kwokctl kwok kubectl /usr/local/bin/
+      - name: apply + vérifications + plan sans dérive + destroy
+        run: infra/tests/kwok-e2e.sh

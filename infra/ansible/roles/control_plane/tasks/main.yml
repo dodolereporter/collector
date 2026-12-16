@@ -1,0 +1,106 @@
+---
+- name: Vérifier si le cluster existe déjà
+  ansible.builtin.stat:
+    path: /etc/kubernetes/admin.conf
+  register: cp_admin_conf
+
+- name: Créer les dossiers d'audit et de chiffrement
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0700"
+  loop:
+    - /etc/kubernetes/audit
+    - /etc/kubernetes/enc
+    - /var/log/kubernetes/audit
+
+- name: Écrire la politique d'audit de l'API
+  ansible.builtin.template:
+    src: audit-policy.yaml.j2
+    dest: /etc/kubernetes/audit/policy.yaml
+    mode: "0600"
+
+# --- Clé de chiffrement des Secrets : créée une fois, jamais écrasée -----------
+- name: Vérifier si la clé de chiffrement existe
+  ansible.builtin.stat:
+    path: /etc/kubernetes/enc/encryption-config.yaml
+  register: cp_enc_conf
+
+- name: Créer la configuration de chiffrement (clé aléatoire de 32 octets)
+  ansible.builtin.template:
+    src: encryption-config.yaml.j2
+    dest: /etc/kubernetes/enc/encryption-config.yaml
+    mode: "0600"
+  vars:
+    encryption_key: "{{ lookup('ansible.builtin.pipe', 'head -c 32 /dev/urandom | base64') }}"
+  when: not cp_enc_conf.stat.exists
+  no_log: true
+
+# --- kubeadm init -----------------------------------------------------------------
+- name: Écrire la configuration kubeadm
+  ansible.builtin.template:
+    src: kubeadm-config.yaml.j2
+    dest: /etc/kubernetes/kubeadm-config.yaml
+    mode: "0600"
+
+- name: Télécharger les images du control plane
+  ansible.builtin.command: kubeadm config images pull --config /etc/kubernetes/kubeadm-config.yaml
+  when: not cp_admin_conf.stat.exists
+  changed_when: true
+
+- name: Initialiser le cluster (kubeadm init)
+  ansible.builtin.command: kubeadm init --config /etc/kubernetes/kubeadm-config.yaml --upload-certs
+  when: not cp_admin_conf.stat.exists
+  changed_when: true
+
+- name: Créer ~/.kube pour l'utilisateur {{ ansible_user }}
+  ansible.builtin.file:
+    path: "/home/{{ ansible_user }}/.kube"
+    state: directory
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+    mode: "0700"
+
+- name: Donner le kubeconfig admin à l'utilisateur {{ ansible_user }}
+  ansible.builtin.copy:
+    src: /etc/kubernetes/admin.conf
+    dest: "/home/{{ ansible_user }}/.kube/config"
+    remote_src: true
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+    mode: "0600"
+
+- name: Récupérer le kubeconfig sur la machine d'administration
+  ansible.builtin.fetch:
+    src: /etc/kubernetes/admin.conf
+    dest: "{{ kubeconfig_local_path }}"
+    flat: true
+
+- name: Protéger le kubeconfig local (accès admin au cluster)
+  ansible.builtin.file:
+    path: "{{ kubeconfig_local_path }}"
+    mode: "0600"
+  delegate_to: localhost
+  become: false
+
+- name: Attendre que l'API Kubernetes réponde
+  ansible.builtin.command: kubectl --kubeconfig /etc/kubernetes/admin.conf get --raw /readyz
+  register: cp_readyz
+  until: cp_readyz.rc == 0
+  retries: 30
+  delay: 5
+  changed_when: false
+
+# --- Infos pour que les workers rejoignent le cluster -----------------------------
+- name: Créer un jeton de jonction (valable 1 h)
+  ansible.builtin.command: kubeadm token create --ttl 1h --print-join-command
+  register: cp_join_command
+  changed_when: true
+  when: groups['workers'] | default([]) | length > 0
+
+- name: Garder le jeton et l'empreinte de la CA pour les workers
+  ansible.builtin.set_fact:
+    join_token: "{{ cp_join_command.stdout | regex_search('--token\\s+(\\S+)', '\\1') | first }}"
+    join_ca_hash: "{{ cp_join_command.stdout | regex_search('--discovery-token-ca-cert-hash\\s+(\\S+)', '\\1') | first }}"
+  when: cp_join_command is not skipped
+  no_log: true
