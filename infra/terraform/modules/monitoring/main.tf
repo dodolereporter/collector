@@ -16,14 +16,20 @@ resource "random_password" "grafana_admin" {
   special = false
 }
 
+locals {
+  # Noms des clés dans le Secret (pas des mots de passe).
+  grafana_user_key   = "admin-user"
+  grafana_secret_key = "admin-password"
+}
+
 resource "kubernetes_secret_v1" "grafana_admin" {
   metadata {
     name      = "grafana-admin"
     namespace = kubernetes_namespace_v1.this.metadata[0].name
   }
   data = {
-    admin-user     = "admin"
-    admin-password = random_password.grafana_admin.result
+    (local.grafana_user_key)   = "admin"
+    (local.grafana_secret_key) = random_password.grafana_admin.result
   }
 }
 
@@ -45,8 +51,8 @@ resource "helm_release" "kube_prometheus_stack" {
     grafana = {
       admin = {
         existingSecret = kubernetes_secret_v1.grafana_admin.metadata[0].name
-        userKey        = "admin-user"
-        passwordKey    = "admin-password"
+        userKey        = local.grafana_user_key
+        passwordKey    = local.grafana_secret_key
       }
       "grafana.ini" = {
         server    = { root_url = "https://${var.grafana_hostname}" }
