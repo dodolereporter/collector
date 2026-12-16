@@ -41,10 +41,10 @@ resource "kubernetes_resource_quota_v1" "this" {
   }
   spec {
     hard = {
-      "requests.cpu"    = "4"
-      "requests.memory" = "6Gi"
-      "limits.memory"   = "10Gi"
-      pods              = "30"
+      "requests.cpu"    = "6"
+      "requests.memory" = "8Gi"
+      "limits.memory"   = "14Gi"
+      pods              = "40"
     }
   }
 }

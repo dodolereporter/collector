@@ -1,40 +1,66 @@
-# Les deux services de l'application : l'API Spring Boot et le front Next.js.
+# Les services de l'application (voir docs/microservices.md) :
+# identity, catalog, order, notification (Spring Boot) et web (Next.js).
 locals {
   ns = kubernetes_namespace_v1.this.metadata[0].name
 
+  jwks_uri  = "http://identity:8080/api/auth/jwks"
+  java_opts = "-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError"
+
+  # Réglages communs aux 4 services Spring Boot.
+  java_defaults = {
+    port           = 8080
+    uid            = 10001
+    liveness_path  = "/actuator/health/liveness"
+    readiness_path = "/actuator/health/readiness"
+    writable_dirs  = { tmp = "/tmp" }
+    requests       = { cpu = "100m", memory = "320Mi" }
+    limits         = { memory = "512Mi" }
+    rabbitmq       = true
+  }
+
   components = {
-    api = {
-      image    = "${var.image_registry}/collector-api:${var.api_image_tag}"
-      port     = 8080
-      replicas = var.api_replicas
-      # L'image crée un utilisateur système ; on force un UID non root connu.
-      uid = 10001
+    identity = merge(local.java_defaults, {
+      env         = { JAVA_TOOL_OPTIONS = local.java_opts }
+      secret_refs = ["identity-db", "identity-keys"]
+    })
+    catalog = merge(local.java_defaults, {
+      env         = { JAVA_TOOL_OPTIONS = local.java_opts, JWK_SET_URI = local.jwks_uri }
+      secret_refs = ["catalog-db"]
+    })
+    order = merge(local.java_defaults, {
       env = {
-        CORS_ORIGIN       = "https://${var.hostname}"
-        JAVA_TOOL_OPTIONS = "-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError"
+        JAVA_TOOL_OPTIONS = local.java_opts
+        JWK_SET_URI       = local.jwks_uri
+        CATALOG_URL       = "http://catalog:8080"
       }
-      # Sondes Spring Boot Actuator (management.endpoint.health.probes.enabled=true)
-      liveness_path  = "/actuator/health/liveness"
-      readiness_path = "/actuator/health/readiness"
-      # Dossiers en écriture (le reste du disque du conteneur est en lecture seule)
-      writable_dirs = { tmp = "/tmp" }
-      requests      = { cpu = "100m", memory = "320Mi" }
-      limits        = { memory = "512Mi" }
-    }
+      secret_refs = ["order-db"]
+    })
+    notification = merge(local.java_defaults, {
+      env         = { JAVA_TOOL_OPTIONS = local.java_opts, JWK_SET_URI = local.jwks_uri }
+      secret_refs = ["notification-db"]
+    })
     web = {
-      image    = "${var.image_registry}/collector-web:${var.web_image_tag}"
-      port     = 3000
-      replicas = var.web_replicas
-      uid      = 1000 # utilisateur "node" de l'image officielle
+      port = 3000
+      uid  = 1000 # utilisateur "node" de l'image officielle
       env = {
-        API_URL = "http://api.${local.ns}.svc.cluster.local:8080"
+        IDENTITY_URL     = "http://identity:8080"
+        CATALOG_URL      = "http://catalog:8080"
+        ORDER_URL        = "http://order:8080"
+        NOTIFICATION_URL = "http://notification:8080"
       }
+      secret_refs    = []
       liveness_path  = "/"
       readiness_path = "/"
       writable_dirs  = { tmp = "/tmp", "next-cache" = "/app/.next/cache" }
       requests       = { cpu = "50m", memory = "128Mi" }
       limits         = { memory = "256Mi" }
+      rabbitmq       = false
     }
+  }
+
+  images = {
+    for name, _ in local.components :
+    name => "${var.image_registry}/collector-${name}:${lookup(var.image_tags, name, var.image_tag)}"
   }
 
   labels = {
@@ -68,7 +94,7 @@ resource "kubernetes_deployment_v1" "this" {
   }
 
   spec {
-    replicas               = each.value.replicas
+    replicas               = var.replicas
     revision_history_limit = 5
 
     selector {
@@ -122,7 +148,7 @@ resource "kubernetes_deployment_v1" "this" {
 
         container {
           name              = each.key
-          image             = each.value.image
+          image             = local.images[each.key]
           image_pull_policy = "Always"
 
           port {
@@ -135,6 +161,37 @@ resource "kubernetes_deployment_v1" "this" {
             content {
               name  = env.key
               value = env.value
+            }
+          }
+
+          # Identifiants RabbitMQ (Secret commun aux 4 services Java).
+          dynamic "env" {
+            for_each = each.value.rabbitmq ? {
+              RABBITMQ_HOST = "rabbitmq"
+              RABBITMQ_PORT = "5672"
+            } : {}
+            content {
+              name  = env.key
+              value = env.value
+            }
+          }
+
+          dynamic "env_from" {
+            for_each = each.value.rabbitmq ? [kubernetes_secret_v1.rabbitmq.metadata[0].name] : []
+            content {
+              secret_ref {
+                name = env_from.value
+              }
+            }
+          }
+
+          # Secrets propres au service (base de données, clé JWT).
+          dynamic "env_from" {
+            for_each = each.value.secret_refs
+            content {
+              secret_ref {
+                name = env_from.value
+              }
             }
           }
 
@@ -207,6 +264,14 @@ resource "kubernetes_deployment_v1" "this" {
   lifecycle {
     ignore_changes = [spec[0].replicas]
   }
+
+  # Les secrets et les données doivent exister avant les services (Flyway crée les tables au démarrage).
+  depends_on = [
+    kubernetes_secret_v1.db,
+    kubernetes_secret_v1.identity,
+    kubernetes_stateful_set_v1.postgres,
+    kubernetes_stateful_set_v1.rabbitmq,
+  ]
 }
 
 resource "kubernetes_service_v1" "this" {
@@ -237,7 +302,7 @@ resource "kubernetes_horizontal_pod_autoscaler_v2" "this" {
     namespace = local.ns
   }
   spec {
-    min_replicas = each.value.replicas
+    min_replicas = var.replicas
     max_replicas = var.max_replicas
     scale_target_ref {
       api_version = "apps/v1"
@@ -266,7 +331,9 @@ resource "kubernetes_pod_disruption_budget_v1" "this" {
     namespace = local.ns
   }
   spec {
-    min_available = "1"
+    # 2 pods ou plus : au moins 1 reste en ligne. 1 seul pod (VPS) : le drain reste possible.
+    min_available   = var.replicas > 1 ? "1" : null
+    max_unavailable = var.replicas > 1 ? null : "1"
     selector {
       match_labels = { "app.kubernetes.io/name" = each.key }
     }

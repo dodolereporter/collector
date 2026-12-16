@@ -14,12 +14,12 @@ machines:
   - name: k8s-w1
     ip_suffix: 11
     cpus: 2
-    memory: 3072
+    memory: 4096
     role: worker
   - name: k8s-w2
     ip_suffix: 12
     cpus: 2
-    memory: 3072
+    memory: 4096
     role: worker
   # Machine d'administration (bastion) : lance Ansible, Terraform, kubectl.
   # Créée en dernier pour que les autres VMs soient déjà prêtes.

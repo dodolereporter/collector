@@ -44,6 +44,9 @@ updateStrategy:
 {% else %}
 service:
   type: LoadBalancer
+  # Garde la vraie IP du client (utile pour la limite de débit et les journaux).
+  spec:
+    externalTrafficPolicy: Local
   annotations:
     metallb.io/loadBalancerIPs: "{{ ingress_lb_ip }}"
 {% endif %}

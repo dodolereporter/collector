@@ -10,5 +10,11 @@ output "namespace" {
 
 output "images" {
   description = "Images déployées."
-  value       = { for k, c in local.components : k => c.image }
+  value       = local.images
+}
+
+output "admin_password" {
+  description = "Mot de passe du compte ADMIN (si admin_email est donné)."
+  value       = try(random_password.admin[0].result, null)
+  sensitive   = true
 }

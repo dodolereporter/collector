@@ -13,3 +13,9 @@ output "grafana_admin_password" {
   value       = try(module.monitoring[0].grafana_admin_password, null)
   sensitive   = true
 }
+
+output "admin_password" {
+  description = "Mot de passe du compte ADMIN de Collector."
+  value       = module.collector.admin_password
+  sensitive   = true
+}
