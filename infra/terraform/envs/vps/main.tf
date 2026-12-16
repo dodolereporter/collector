@@ -16,13 +16,12 @@ module "collector" {
   source = "../../modules/collector"
 
   hostname          = var.app_hostname
-  api_image_tag     = var.image_tag
-  web_image_tag     = var.image_tag
+  image_tag         = var.image_tag
+  admin_email       = var.admin_email
   registry_username = var.registry_username
   registry_token    = var.registry_token
   # Un seul nœud : 1 pod minimum par service suffit.
-  api_replicas         = 1
-  web_replicas         = 1
+  replicas             = 1
   max_replicas         = 3
   tls_mode             = "letsencrypt"
   letsencrypt_email    = var.letsencrypt_email

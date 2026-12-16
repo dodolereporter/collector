@@ -29,6 +29,24 @@
   changed_when: "'created' in platform_metrics.stdout or 'configured' in platform_metrics.stdout"
   environment: "{{ kubectl_env }}"
 
+# --- Stockage persistant (PostgreSQL, RabbitMQ, Prometheus) ----------------------
+# local-path : un dossier du nœud par volume. Simple, mais lié au nœud (pas de réplication).
+- name: Installer local-path-provisioner {{ local_path_provisioner_version }}
+  ansible.builtin.command: >-
+    kubectl apply -f
+    https://raw.githubusercontent.com/rancher/local-path-provisioner/{{ local_path_provisioner_version }}/deploy/local-path-storage.yaml
+  register: platform_localpath
+  changed_when: "'created' in platform_localpath.stdout or 'configured' in platform_localpath.stdout"
+  environment: "{{ kubectl_env }}"
+
+- name: Faire de local-path la StorageClass par défaut
+  ansible.builtin.command: >-
+    kubectl patch storageclass local-path -p
+    '{"metadata": {"annotations": {"storageclass.kubernetes.io/is-default-class": "true"}}}'
+  register: platform_sc_default
+  changed_when: "'no change' not in platform_sc_default.stdout"
+  environment: "{{ kubectl_env }}"
+
 # --- MetalLB (lab seulement) ---------------------------------------------------
 - name: MetalLB
   when: metallb_enabled

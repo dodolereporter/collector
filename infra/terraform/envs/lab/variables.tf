@@ -34,3 +34,9 @@ variable "monitoring_enabled" {
   type        = bool
   default     = true
 }
+
+variable "admin_email" {
+  description = "E-mail du compte ADMIN de Collector (vide = pas de compte admin). Mot de passe : terraform output -raw admin_password."
+  type        = string
+  default     = ""
+}

@@ -10,21 +10,21 @@ variable "hostname" {
 }
 
 variable "image_registry" {
-  description = "Registre des images publiées par la CI (images collector-api et collector-web)."
+  description = "Registre des images publiées par la CI (images collector-<service>)."
   type        = string
   default     = "ghcr.io/dodolereporter"
 }
 
-variable "api_image_tag" {
-  description = "Tag de l'image de l'API. Utilisez le SHA du commit en production, pas latest."
+variable "image_tag" {
+  description = "Tag commun des images. Utilisez le SHA du commit en production, pas latest."
   type        = string
   default     = "latest"
 }
 
-variable "web_image_tag" {
-  description = "Tag de l'image du front."
-  type        = string
-  default     = "latest"
+variable "image_tags" {
+  description = "Tag par service, pour remplacer image_tag (ex. { catalog = \"abc123\" })."
+  type        = map(string)
+  default     = {}
 }
 
 variable "registry_username" {
@@ -40,14 +40,8 @@ variable "registry_token" {
   sensitive   = true
 }
 
-variable "api_replicas" {
-  description = "Nombre minimal de pods de l'API (HPA)."
-  type        = number
-  default     = 2
-}
-
-variable "web_replicas" {
-  description = "Nombre minimal de pods du front (HPA)."
+variable "replicas" {
+  description = "Nombre minimal de pods par service (HPA). 2 = pas de coupure si un nœud tombe."
   type        = number
   default     = 2
 }
@@ -55,7 +49,49 @@ variable "web_replicas" {
 variable "max_replicas" {
   description = "Nombre maximal de pods par service (HPA)."
   type        = number
-  default     = 5
+  default     = 4
+}
+
+variable "admin_email" {
+  description = "E-mail du compte ADMIN créé par identity au démarrage (vide = pas de compte admin)."
+  type        = string
+  default     = ""
+}
+
+variable "postgres_image" {
+  description = "Image PostgreSQL."
+  type        = string
+  default     = "postgres:18.7-alpine"
+}
+
+variable "rabbitmq_image" {
+  description = "Image RabbitMQ."
+  type        = string
+  default     = "rabbitmq:4.4.2"
+}
+
+variable "storage_class" {
+  description = "StorageClass des volumes (local-path, installée par Ansible)."
+  type        = string
+  default     = "local-path"
+}
+
+variable "postgres_storage" {
+  description = "Taille du volume PostgreSQL."
+  type        = string
+  default     = "5Gi"
+}
+
+variable "rabbitmq_storage" {
+  description = "Taille du volume RabbitMQ."
+  type        = string
+  default     = "2Gi"
+}
+
+variable "login_rate_limit" {
+  description = "Tentatives de connexion par minute et par adresse IP (/api/auth/login)."
+  type        = number
+  default     = 10
 }
 
 variable "ingress_namespace" {

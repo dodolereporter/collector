@@ -26,7 +26,35 @@ locals {
   }
 }
 
-# Routage : /api -> Spring Boot, tout le reste -> Next.js.
+# Limite de débit sur la connexion (anti force brute), appliquée par Traefik.
+resource "kubernetes_manifest" "login_rate_limit" {
+  manifest = {
+    apiVersion = "traefik.io/v1alpha1"
+    kind       = "Middleware"
+    metadata = {
+      name      = "login-rate-limit"
+      namespace = local.ns
+    }
+    spec = {
+      rateLimit = {
+        average = var.login_rate_limit
+        period  = "1m"
+        burst   = 5
+      }
+    }
+  }
+}
+
+locals {
+  api_routes = {
+    "/api/auth"          = "identity"
+    "/api/items"         = "catalog"
+    "/api/orders"        = "order"
+    "/api/notifications" = "notification"
+  }
+}
+
+# Routage : /api/<domaine> -> le bon microservice, tout le reste -> Next.js.
 resource "kubernetes_manifest" "app_route" {
   manifest = {
     apiVersion = "gateway.networking.k8s.io/v1"
@@ -38,18 +66,33 @@ resource "kubernetes_manifest" "app_route" {
     spec = {
       parentRefs = [{ name = module.gateway.gateway_name, sectionName = module.gateway.https_section }]
       hostnames  = [var.hostname]
-      rules = [
-        {
-          matches     = [{ path = { type = "PathPrefix", value = "/api" } }]
+      rules = concat(
+        [{
+          matches = [{ path = { type = "Exact", value = "/api/auth/login" } }]
+          filters = [
+            local.headers_filter,
+            {
+              type = "ExtensionRef"
+              extensionRef = {
+                group = "traefik.io"
+                kind  = "Middleware"
+                name  = kubernetes_manifest.login_rate_limit.manifest.metadata.name
+              }
+            },
+          ]
+          backendRefs = [{ name = kubernetes_service_v1.this["identity"].metadata[0].name, port = 8080 }]
+        }],
+        [for path, svc in local.api_routes : {
+          matches     = [{ path = { type = "PathPrefix", value = path } }]
           filters     = [local.headers_filter]
-          backendRefs = [{ name = kubernetes_service_v1.this["api"].metadata[0].name, port = 8080 }]
-        },
-        {
+          backendRefs = [{ name = kubernetes_service_v1.this[svc].metadata[0].name, port = 8080 }]
+        }],
+        [{
           matches     = [{ path = { type = "PathPrefix", value = "/" } }]
           filters     = [local.headers_filter]
           backendRefs = [{ name = kubernetes_service_v1.this["web"].metadata[0].name, port = 3000 }]
-        },
-      ]
+        }],
+      )
     }
   }
 }

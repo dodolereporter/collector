@@ -21,8 +21,8 @@ module "collector" {
   source = "../../modules/collector"
 
   hostname             = local.app_hostname
-  api_image_tag        = var.image_tag
-  web_image_tag        = var.image_tag
+  image_tag            = var.image_tag
+  admin_email          = var.admin_email
   registry_username    = var.registry_username
   registry_token       = var.registry_token
   tls_mode             = "cluster-issuer"

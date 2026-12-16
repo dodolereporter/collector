@@ -25,7 +25,9 @@ flowchart LR
   ADMIN -- "SSH (Ansible)" --> CP & W1 & W2
   ADMIN -- "API 6443 (Terraform)" --> CP
   USER["Navigateur"] -- "HTTPS" --> LB --> TRAEFIK["Traefik<br/>(Gateway API)"]
-  TRAEFIK --> WEB["web (Next.js) x2"] --> API["api (Spring Boot) x2"]
+  TRAEFIK --> WEB["web (Next.js)"] & SVC["identity, catalog,<br/>order, notification"]
+  WEB --> SVC
+  SVC --> PG[("PostgreSQL")] & MQ[["RabbitMQ"]]
 ```
 
 ## Ce qui est installé
@@ -41,13 +43,13 @@ flowchart LR
 | `control_plane` | `kubeadm init` avec **journal d'audit de l'API**, **Secrets chiffrés dans etcd**, profiling coupé, certificats serveur des kubelets |
 | `calico` | réseau des pods Calico 3.33 (NetworkPolicies) + Whisker (vue des flux réseau) |
 | `worker` | `kubeadm join` (le jeton est effacé après usage) |
-| `platform` | metrics-server, MetalLB (lab), Gateway API 1.7, Traefik 3.8, cert-manager 1.21 + CA interne (lab) |
+| `platform` | metrics-server, stockage local-path, MetalLB (lab), Gateway API 1.7, Traefik 3.8, cert-manager 1.21 + CA interne (lab) |
 
 **Terraform** (`terraform/`) :
 
 | Module | Contenu |
 |---|---|
-| `collector` | namespace en **Pod Security "restricted"**, quota, 2 Deployments (non root, disque en lecture seule, capabilities supprimées, seccomp), sondes, HPA, PodDisruptionBudget, répartition sur les nœuds, **NetworkPolicies "tout bloqué sauf"**, HTTPRoute avec en-têtes de sécurité |
+| `collector` | namespace en **Pod Security "restricted"**, quota ; 4 microservices Spring Boot (identity, catalog, order, notification) + front Next.js (non root, disque en lecture seule, capabilities supprimées, seccomp), sondes, HPA, PDB ; **PostgreSQL** (une base + un utilisateur par service) et **RabbitMQ** ; secrets générés (mots de passe, clé JWT RS256) ; **NetworkPolicies** flux par flux ; routes `/api/auth`, `/api/items`, `/api/orders`, `/api/notifications` ; **limite de débit** sur `/api/auth/login` ; en-têtes de sécurité |
 | `https-gateway` | Gateway HTTP/HTTPS + certificat cert-manager + redirection HTTP → HTTPS (CA interne ou Let's Encrypt) |
 | `monitoring` | Prometheus + Grafana (kube-prometheus-stack), métriques Traefik, Grafana en HTTPS |
 
@@ -58,7 +60,7 @@ flowchart LR
 - **VMware Workstation Pro** (Windows/Linux) ou **VMware Fusion** (macOS) : gratuits pour un usage personnel.
 - **Vagrant ≥ 2.4**, le plugin `vagrant plugin install vagrant-vmware-desktop`
   et le service **Vagrant VMware Utility** (installeur sur le site HashiCorp).
-- **~11 Go de RAM libres** et 4 cœurs. Moins de RAM : baissez `memory` dans `vagrant/settings.yaml`
+- **~13 Go de RAM libres** et 4 cœurs. Moins de RAM : baissez `memory` dans `vagrant/settings.yaml`
   et mettez `monitoring_enabled = false` dans Terraform.
 
 Pas besoin d'Ansible ni de Terraform sur votre PC : la VM `admin` les a. Cela marche donc aussi sous Windows.
@@ -78,6 +80,7 @@ make status
 Puis ouvrez **https://collector.192.168.56.200.nip.io** (et `https://grafana.192.168.56.200.nip.io`).
 Le certificat vient de la CA interne du lab : le navigateur affiche un avertissement, c'est normal.
 Mot de passe Grafana : `terraform -chdir=terraform/envs/lab output -raw grafana_admin_password`.
+Compte ADMIN de Collector : mettez `admin_email` dans `terraform.tfvars`, puis `terraform -chdir=terraform/envs/lab output -raw admin_password`.
 
 > `nip.io` transforme `x.192.168.56.200.nip.io` en `192.168.56.200` : pas de DNS à configurer.
 > Sans Internet, ajoutez `192.168.56.200 collector.192.168.56.200.nip.io` dans le fichier hosts de votre PC.
@@ -115,6 +118,7 @@ Le pare-feu n'ouvre que 22, 80 et 443 à tous, et 6443 (API Kubernetes) seulemen
 | OS | SSH par clé seulement, root interdit, mises à jour de sécurité auto, pare-feu + fail2ban (VPS) |
 | Cluster | journal d'audit de l'API (`/var/log/kubernetes/audit/`), Secrets chiffrés dans etcd (secretbox), profiling coupé, certificats kubelet vérifiés, versions bloquées |
 | Réseau | NetworkPolicies "tout bloqué sauf" (Calico), HTTPS partout + redirection, HSTS et en-têtes OWASP |
+| Données | une base et un utilisateur par service, mots de passe aléatoires générés par Terraform, clé JWT dans un Secret |
 | Pods | Pod Security "restricted" : non root, pas d'escalade, capabilities supprimées, seccomp, disque en lecture seule, pas de jeton d'API monté |
 | Ressources | requests/limits, ResourceQuota + LimitRange, HPA, PDB |
 | Contrôles | `make scan` = benchmark **CIS** avec kube-bench (rapports dans `reports/`) ; Trivy sur l'IaC dans la CI |
@@ -133,9 +137,10 @@ Le pare-feu n'ouvre que 22, 80 et 443 à tous, et 6443 (API Kubernetes) seulemen
 ## Idées de démos (soutenance)
 
 - **NetworkPolicy** : depuis un autre namespace,
-  `kubectl run test --rm -it --image=busybox -- wget -qO- -T 3 http://api.collector:8080/api/items`
+  `kubectl run test --rm -it --image=busybox -- wget -qO- -T 3 http://catalog.collector:8080/api/items`
   → bloqué (délai dépassé) ; le front, lui, affiche bien le catalogue. À voir en direct dans Whisker
   (`kubectl -n calico-system port-forward svc/whisker 8081:8081`).
+- **Anti force brute** : plus de 10 tentatives de connexion par minute sur `/api/auth/login` → réponse 429 (limite Traefik).
 - **Pod Security** : `kubectl -n collector run root --image=nginx` → refusé par Kubernetes.
 - **Haute dispo** : `kubectl drain k8s-w1 --ignore-daemonsets` → l'app reste en ligne (PDB + 2 pods).
 - **Montée en charge** : générer du trafic et regarder `kubectl -n collector get hpa -w`.
