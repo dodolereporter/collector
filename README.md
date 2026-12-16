@@ -14,6 +14,18 @@ Le même pipeline existe en deux versions :
 | `.github/workflows/ci.yml` | GitHub Actions |
 | `.gitlab-ci.yml` | GitLab CI |
 
+## Lancer aussi le pipeline GitLab (miroir automatique)
+
+Le workflow `.github/workflows/mirror-gitlab.yml` copie `main` vers GitLab à chaque push.
+GitLab lance alors son propre pipeline (`.gitlab-ci.yml`). Configuration, une seule fois :
+
+1. Sur GitLab : créer un projet **vide** (ex. `collector`), puis *Settings > Access tokens* :
+   jeton de projet, rôle **Maintainer**, droit **write_repository**.
+2. Sur GitHub, *Settings > Secrets and variables > Actions* :
+   - onglet **Secrets** : `GITLAB_TOKEN` = le jeton ;
+   - onglet **Variables** : `GITLAB_REPO` = `pseudo-gitlab/collector`.
+3. Relancer le workflow « Miroir vers GitLab » (onglet Actions).
+
 ## Étapes du pipeline (identiques sur les deux outils)
 
 1. **Tests**
