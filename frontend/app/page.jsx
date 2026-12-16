@@ -1,36 +1,39 @@
 import { formatPrice } from '../lib/format.mjs';
+import { callApi } from '../lib/api.mjs';
+import { currentUser } from '../lib/current-user.js';
+import { buy } from './actions.js';
+import Message from './message.jsx';
 
 // La page est rendue côté serveur à chaque requête (données à jour).
 export const dynamic = 'force-dynamic';
 
-async function getItems() {
-  const apiUrl = process.env.API_URL || 'http://localhost:8080';
-  try {
-    const res = await fetch(`${apiUrl}/api/items`, { cache: 'no-store' });
-    if (!res.ok) return null;
-    return await res.json();
-  } catch {
-    return null; // API indisponible : la page s'affiche quand même
-  }
-}
-
-export default async function Home() {
-  const items = await getItems();
+export default async function Home({ searchParams }) {
+  const params = await searchParams;
+  const [res, user] = await Promise.all([callApi('catalog', '/api/items'), currentUser()]);
+  const items = res.ok ? res.data : null;
   return (
-    <main>
-      <h1>Collector.shop</h1>
-      <p>Objets de collection entre particuliers.</p>
+    <>
+      <h1>Objets de collection entre particuliers</h1>
+      <Message error={params.erreur} success={params.publie ? 'Votre article est en ligne.' : null} />
       {items === null ? (
         <p role="alert">Le catalogue est indisponible pour le moment.</p>
       ) : (
         <ul>
           {items.map((item) => (
-            <li key={item.id}>
+            <li key={item.id} style={{ marginBottom: '0.75rem' }}>
               <strong>{item.title}</strong> ({item.category}) : {formatPrice(item.price)}
+              <br />
+              <small>Vendu par {item.sellerName}</small>
+              {user && user.userId !== item.sellerId && (
+                <form action={buy} style={{ display: 'inline', marginLeft: '0.5rem' }}>
+                  <input type="hidden" name="itemId" value={item.id} />
+                  <button type="submit">Acheter</button>
+                </form>
+              )}
             </li>
           ))}
         </ul>
       )}
-    </main>
+    </>
   );
 }
